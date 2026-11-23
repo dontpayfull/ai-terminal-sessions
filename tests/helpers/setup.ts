@@ -90,6 +90,7 @@ const vscode = {
     workspaceFolders: undefined,
   },
   window: {
+    state: { focused: false },
     terminals: [] as unknown[],
     activeTerminal: undefined,
     onDidOpenTerminal: noopEvent,

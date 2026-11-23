@@ -70,6 +70,12 @@ export interface ClaudeSnapshot {
    *  live, transcript-mtime heuristics get a much longer leash — the Stop hook
    *  will report the real end of the turn. */
   lastHookAt?: Date;
+  /** Run state the agent itself reports in a status ping (Antigravity's
+   *  statusLine `agent_state`). Latched until the next ping changes it: the
+   *  pings stop while the agent waits for a slow model reply, sometimes for
+   *  ten minutes, so a freshness window would end a turn that is still
+   *  running. When set, it decides working/idle instead of the transcript. */
+  live?: { state: 'working' | 'idle' | 'waiting'; at: Date; agent: AgentId };
   // Enriched from transcript
   model?: string;
   lastUserMessage?: string;
@@ -263,6 +269,10 @@ const BACKFILL_TAIL_BYTES = 8 * 1024 * 1024;
 // Sessions with no activity for this long are treated as 'idle' regardless of
 // their last observed tool-use state (handles crashes / missed Stop events).
 const STALE_TOOL_MS = 30 * 60 * 1000;
+/** A reported `working` with no ping for this long is an agent that died
+ *  mid-turn (no ping says idle then). Longer than agy's own 10-minute
+ *  stream timeout plus its retry. */
+const LIVE_WORKING_STALE_MS = 30 * 60 * 1000;
 // Working-state stale timeout. Shorter than tool because 'working' means
 // Claude is actively generating; if no tool call and no new assistant chunk
 // in this window, Claude is either done or the Stop hook was missed.
@@ -691,7 +701,7 @@ export class ClaudeTracker {
     // writes its first line (mtime 0 → sinceWriteMs Infinity), and we must not
     // flash it to idle in that gap. Before the file exists, fall back to prompt
     // age (STALE_WORKING_MS) so a truly abandoned prompt still clears.
-    if (snap.state === 'working') {
+    if (snap.state === 'working' && !snap.live) {
       if (transcriptMtimeMs > 0) {
         if (sinceWriteMs > (hooksLive ? TRANSCRIPT_FRESH_HOOKED_MS : WORKING_STALE_MS)) snap.state = 'idle';
       } else if (snap.lastPromptAt && Date.now() - snap.lastPromptAt.getTime() > STALE_WORKING_MS) {
@@ -790,7 +800,7 @@ export class ClaudeTracker {
           && raw.state !== 'working'
           && ['startup', 'resume', 'clear'].includes(raw.lastStartSource ?? '');
 
-        if (snap.state !== 'tool' && (snap.state !== 'waiting' || waitingIsStale)) {
+        if (!snap.live && snap.state !== 'tool' && (snap.state !== 'waiting' || waitingIsStale)) {
           if (localCommandDone) {
             snap.state = 'idle';
             // Settled here: the working→idle edge below must not read the
@@ -906,6 +916,19 @@ export class ClaudeTracker {
           snap.toolInput = t.currentToolInput;
         }
       }
+    }
+
+    // The agent's own report beats every transcript guess. agy writes a step
+    // to its transcript only when the step is complete, so a long reply leaves
+    // the file untouched for minutes and the freshness rule above would call
+    // the turn finished. A stale `working` falls back to idle without a
+    // lastStopAt, so it does not paint the row green.
+    // A row reset to 'none' (the agent exited, or its conversation moved to
+    // another tab) stays reset.
+    if (snap.live && snap.state !== 'none') {
+      const stale = snap.live.state === 'working'
+        && Date.now() - snap.live.at.getTime() > LIVE_WORKING_STALE_MS;
+      snap.state = stale ? 'idle' : snap.live.state;
     }
 
     // When the parent session has been idle for a while, any subagent still
@@ -1350,6 +1373,71 @@ export class ClaudeTracker {
     }
   }
 
+  /**
+   * Antigravity reports its run state in every statusLine ping
+   * (`agent_state`): `working` or `tool_use` while a turn runs, `idle` at the
+   * prompt, `authenticating` while it starts. agy 1.5 runs no hooks from its
+   * settings.json, so these pings are the only live signal it sends. A
+   * working-to-idle change is a finished turn and is handled like a Stop hook.
+   * No value for "needs your approval" has been seen yet; one that names a
+   * wait, an approval or a permission is taken as that. Other unknown values
+   * leave the state alone.
+   */
+  private applyLiveState(e: ClaudeEvent, snap: ClaudeSnapshot, tsMs: number, provider: AgentProvider): void {
+    const reported = e.agentState;
+    const next = reported === 'working' || reported === 'tool_use' ? 'working'
+      : reported === 'idle' ? 'idle'
+      : reported === 'authenticating' ? 'start'
+      : reported && /wait|approv|permission|confirm|input/i.test(reported) ? 'waiting'
+      : undefined;
+    if (!next) return;
+    const at = new Date(tsMs);
+    const was = snap.live?.state;
+    const fresh = Date.now() - tsMs < NOTIFY_STALE_MS;
+    if (next === 'start') {
+      // A launch: whatever an earlier run left latched is over, and the idle
+      // that follows is the prompt, not a finished turn.
+      snap.live = { state: 'idle', at, agent: snap.agent ?? provider.id };
+      snap.state = 'idle';
+      return;
+    }
+    snap.live = { state: next, at, agent: snap.agent ?? provider.id };
+    if (next === 'waiting') {
+      snap.state = 'waiting';
+      if (was === 'waiting') return;
+      snap.waitingSince = at;
+      this.triggerWaitingNotify(e, tsMs, provider);
+      return;
+    }
+    if (next === 'working') {
+      snap.state = 'working';
+      if (was === 'working') return;
+      snap.lastPromptAt = at;
+      snap.waitingSince = undefined;
+      // The user typed a prompt, so they saw the previous result.
+      if (fresh) {
+        this.markSeen(e.tmuxSession);
+        this.dismissedAt.delete(e.tmuxSession);
+      }
+      return;
+    }
+    snap.state = 'idle';
+    snap.waitingSince = undefined;
+    if (was !== 'working' && was !== 'waiting') return;
+    snap.lastStopAt = at;
+    snap.toolName = undefined;
+    snap.toolInput = undefined;
+    snap.toolSince = undefined;
+    if (snap.sessionId) this.transcript.pollOne(snap.sessionId);
+    const t = snap.sessionId ? this.transcript.getSnapshot(snap.sessionId) : undefined;
+    if (fresh) {
+      this.lastDerived.set(e.tmuxSession, 'idle');
+      this.pendingFinish.delete(e.tmuxSession);
+      this.noteFinished(e.tmuxSession, t ? classifyOutcome(t) : undefined);
+    }
+    this.triggerStopNotify(e.tmuxSession, e.cwd, tsMs, provider);
+  }
+
   private handleLine(line: string): boolean {
     let e: ClaudeEvent;
     try { e = JSON.parse(line); }
@@ -1372,6 +1460,8 @@ export class ClaudeTracker {
     const provider = this.registry.providerForAgent(e.agent);
     const agent = provider.id;
     snap.agent = agent;
+    // Another agent took over the pane: the old agent's reported state is over.
+    if (snap.live && snap.live.agent !== agent) snap.live = undefined;
 
     // Validate untrusted hook-sourced fields before feeding them to path joins
     // or the snapshot. The provider decides what a valid id looks like so a
@@ -1393,6 +1483,7 @@ export class ClaudeTracker {
       const owner = this.map.get(e.tmuxSession);
       if (e.sessionId && owner && owner.sessionId !== e.sessionId) return false;
       snap.state = 'none';
+      snap.live = undefined;
       snap.toolName = undefined;
       snap.toolInput = undefined;
       snap.toolSince = undefined;
@@ -1418,6 +1509,7 @@ export class ClaudeTracker {
             if (otherSnap && otherSnap.sessionId === e.sessionId) {
               otherSnap.sessionId = undefined;
               otherSnap.state = 'none';
+              otherSnap.live = undefined;
             }
           }
         }
@@ -1473,6 +1565,7 @@ export class ClaudeTracker {
           snap.contextPct = used / size;
         }
       }
+      this.applyLiveState(e, snap, tsMs, provider);
       this.snapshots.set(e.tmuxSession, snap);
       return true;
     }
