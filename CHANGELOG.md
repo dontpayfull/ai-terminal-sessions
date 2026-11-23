@@ -4,6 +4,17 @@ All notable changes to the Terminal Sessions extension.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project uses semantic versioning once past 1.0.0.
 
+## [0.44.1] — 2026-11-23
+
+### Fixed
+
+- **Antigravity sessions no longer turn green while the agent is still working.** agy 1.5 runs no hooks from its `settings.json`, and it writes a step to its transcript only once the step is complete, so during a long reply the transcript sat untouched and the row was taken for finished after 30 seconds. The working/idle state of an agy session now comes from the `agent_state` agy reports in its status line: `working` holds until agy reports `idle`, and that change counts as a finished turn (green row, unread marker, notification). A `working` with no status line report for 30 minutes falls back to idle without the green mark.
+
+### Known limits
+
+- An agy process killed in the middle of a turn shows as working for up to 30 minutes.
+- agy 1.5 reads hooks only from `~/.gemini/config/hooks.json`, in a new format; the extension does not install them there yet, so agy rows show no current tool name.
+
 ## [0.44.0] — 2026-11-14
 
 ### Added
