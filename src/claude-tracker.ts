@@ -99,6 +99,13 @@ export interface ClaudeSnapshot {
    *  resumed after the wait (new assistant/user activity newer than this) and
    *  clear the stuck waiting state. Cleared on Stop/UserPromptSubmit. */
   waitingSince?: Date;
+  /** Whose permission prompt the wait is: the `agentId` of a subagent or
+   *  workflow agent, undefined for the lead. Claude Code sends the prompt's
+   *  Notification without an `agentId`, so it is attributed to the agent with
+   *  the newest tool call still open. */
+  waitingFor?: string;
+  /** The state before that wait, restored when the subagent's tool goes on. */
+  stateBeforeWait?: ClaudeState;
   /** How the last turn ended (only meaningful while `state` is 'idle'). */
   outcome?: TurnOutcome;
   /** Set while the session finished since the user last focused its terminal.
@@ -345,6 +352,10 @@ export class ClaudeTracker {
    *  woken when they report back and its next Stop is the finish; if it never
    *  wakes, getSnapshot delivers this one once the agents are done. */
   private pendingFinish = new Map<string, { cwd: string | undefined; agent: AgentId | undefined }>();
+  /** Tool calls started and not yet finished, per tmux session: agentId (''
+   *  for the lead) → PreToolUse time. Tells whose permission prompt a
+   *  Notification is. */
+  private openTools = new Map<string, Map<string, number>>();
   private _onChange = new vscode.EventEmitter<void>();
   readonly onChange = this._onChange.event;
 
@@ -1438,6 +1449,52 @@ export class ClaudeTracker {
     this.triggerStopNotify(e.tmuxSession, e.cwd, tsMs, provider);
   }
 
+  /** Keeps `openTools` current: every agent's PreToolUse opens a call, its
+   *  PostToolUse closes it, and a (re)start or a Stop of the lead closes the
+   *  lead's. Subagent entries left by an agent that died are dropped after an
+   *  hour. */
+  private noteOpenTool(e: ClaudeEvent, tsMs: number): void {
+    let open = this.openTools.get(e.tmuxSession);
+    if (e.event === 'SessionStart' || e.event === 'SessionEnd') {
+      this.openTools.delete(e.tmuxSession);
+      return;
+    }
+    const key = e.agentId ?? '';
+    if (e.event === 'PreToolUse') {
+      if (!open) { open = new Map(); this.openTools.set(e.tmuxSession, open); }
+      for (const [k, at] of open) if (tsMs - at > 60 * 60 * 1000) open.delete(k);
+      open.set(key, tsMs);
+    } else if (e.event === 'PostToolUse' || (e.event === 'Stop' && !e.agentId)) {
+      open?.delete(key);
+    }
+  }
+
+  /** The agent whose tool call opened last (undefined: the lead or nobody). */
+  private newestOpenTool(tmuxSession: string): string | undefined {
+    let newest: string | undefined;
+    let newestAt = -1;
+    for (const [k, at] of this.openTools.get(tmuxSession) ?? []) {
+      if (at >= newestAt) { newest = k; newestAt = at; }
+    }
+    return newest || undefined;
+  }
+
+  /** A subagent's events never change the lead's row, except one: the
+   *  subagent going on with its tools after the permission prompt the row
+   *  waits on. Then the prompt was answered, and the row returns to what it
+   *  showed before (an idle lead with agents at work, most often). */
+  private subagentEndsWait(e: ClaudeEvent, tsMs: number): boolean {
+    const snap = this.snapshots.get(e.tmuxSession);
+    if (!snap || snap.state !== 'waiting' || !snap.waitingFor || snap.waitingFor !== e.agentId) return false;
+    if (e.event !== 'PreToolUse' && e.event !== 'PostToolUse') return false;
+    if (tsMs < (snap.waitingSince?.getTime() ?? 0)) return false;
+    snap.state = snap.stateBeforeWait && snap.stateBeforeWait !== 'waiting' ? snap.stateBeforeWait : 'idle';
+    snap.waitingSince = undefined;
+    snap.waitingFor = undefined;
+    snap.stateBeforeWait = undefined;
+    return true;
+  }
+
   private handleLine(line: string): boolean {
     let e: ClaudeEvent;
     try { e = JSON.parse(line); }
@@ -1450,10 +1507,12 @@ export class ClaudeTracker {
     // session, so without this guard a teammate's Stop would fire a "done"
     // notification AND overwrite the lead's tracked sessionId/state below. Drop
     // them outright: the sidebar tracks the lead per tmux tab; teammate activity
-    // is Claude-internal and must not hijack the tab.
-    if (e.agentId) return false;
-
+    // is Claude-internal and must not hijack the tab. Their tool calls are
+    // still counted, to tell whose permission prompt a Notification is.
     const tsMs = (e.ts || Math.floor(Date.now() / 1000)) * 1000;
+    this.noteOpenTool(e, tsMs);
+    if (e.agentId) return this.subagentEndsWait(e, tsMs);
+
     const snap = this.snapshots.get(e.tmuxSession) ?? ({ state: 'none' } as ClaudeSnapshot);
     // Resolve which AI CLI this event came from. Legacy claude-events.log lines
     // have no `agent` field → providerForAgent defaults to Claude.
@@ -1652,6 +1711,8 @@ export class ClaudeTracker {
           }
           break;
         }
+        if (snap.state !== 'waiting') snap.stateBeforeWait = snap.state;
+        snap.waitingFor = this.newestOpenTool(e.tmuxSession);
         snap.state = 'waiting';
         snap.waitingSince = new Date(tsMs);
         this.triggerWaitingNotify(e, tsMs, provider);
