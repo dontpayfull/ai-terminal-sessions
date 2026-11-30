@@ -6,7 +6,7 @@ import { WorkspaceTreeItem, GroupTreeItem, BranchClusterItem, SessionTreeItem, S
 import { NoteStore } from '../notes';
 import { shouldShowCleanupNotice, readClaudeCleanupDays, countExpiringTranscripts, ExpiryInfo } from '../notices';
 import { sessionNameForTerminal, resolveTmuxNameForTerminalLive } from '../profile-provider';
-import { SessionInfo } from '../types';
+import { SessionInfo, KilledEntry } from '../types';
 import { ClaudeTracker } from '../claude-tracker';
 import { TagsFolderItem, TagTreeItem, TagSeparatorItem, TagView, tagMemberPrefix, tagOfMemberRow } from './tag-items';
 import { tagEntries, toLayout, layoutKey, moveInLayout } from '../tags';
@@ -34,6 +34,13 @@ export function setSidebarTitleSource(fn: ((sessionName: string) => string | und
 let conversationTitleOf: ((sessionName: string) => string | undefined) | undefined;
 export function setConversationTitleSource(fn: ((sessionName: string) => string | undefined) | undefined): void {
   conversationTitleOf = fn;
+}
+
+/** Follow Conversation Title for killed rows: the title kept in the kill
+ *  snapshot, else the conversation's title from the search index. */
+let killedTitle: ((workspaceHash: string, entry: KilledEntry) => string | undefined) | undefined;
+export function setKilledTitleSource(fn: ((workspaceHash: string, entry: KilledEntry) => string | undefined) | undefined): void {
+  killedTitle = fn;
 }
 
 class StoppedSessionDecorationProvider implements vscode.FileDecorationProvider {
@@ -833,7 +840,7 @@ class SessionsTreeProvider
       });
     }
     if (el instanceof KilledFolderItem) {
-      return el.entries.map(e => new KilledSessionItem(el.workspaceHash, e));
+      return el.entries.map(e => new KilledSessionItem(el.workspaceHash, e, killedTitle?.(el.workspaceHash, e)));
     }
     if (el instanceof GroupTreeItem) {
       const allWsSessions = sessions.filter(s => s.workspaceHash === el.workspaceHash);

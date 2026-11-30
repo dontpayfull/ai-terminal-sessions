@@ -3,10 +3,10 @@ import { SessionIndex } from './session-manager';
 import { registerPersistentProfile } from './profile-provider';
 import { registerSeparators } from './separator';
 import { registerCommands, syncActiveTerminalContext, syncSpecialFolderContexts, wireRenameFlow } from './commands';
-import { registerSidebar, refreshSidebar, revealSessionInSidebar, setSidebarTitleSource, setConversationTitleSource } from './sidebar/tree-provider';
+import { registerSidebar, refreshSidebar, revealSessionInSidebar, setSidebarTitleSource, setConversationTitleSource, setKilledTitleSource } from './sidebar/tree-provider';
 import { conversationTitle } from './conversation-title';
 import { archivedFromEntry } from './conversation-search';
-import { cleanTitle } from './title-follow';
+import { cleanTitle, isTitlePinned } from './title-follow';
 import { TitleFollower } from './title-follow';
 import { maybeOfferTitleFix } from './title-traffic-prompt';
 import { StatusBar } from './status-bar';
@@ -21,6 +21,7 @@ import { resolveTmuxNameForTerminalLive, openTerminalForSession, setFollowedTitl
 import { parseSessionName } from './workspace-id';
 import { getConfig, COMMAND } from './config';
 import { SessionTreeItem } from './sidebar/items';
+import type { SessionLabel } from './types';
 import { registerRevealPath } from './reveal-path';
 import { registerTerminalLinks } from './terminal-links';
 import { registerClipboardBridge } from './clipboard-bridge';
@@ -128,18 +129,27 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   const titles = new TitleFollower(index, claudeTracker, registry, tracker, refreshSidebar);
   setSidebarTitleSource(n => titles.titleFor(n));
   // A session's last Claude conversation title, from the search index.
-  setConversationTitleSource(n => {
-    const parsed = parseSessionName(n, getConfig().sessionPrefix);
-    const meta = parsed ? index.getSessionMeta(parsed.hash, n) : undefined;
+  const searchTitleOf = (meta: SessionLabel | undefined): string | undefined => {
     const head = meta?.agentSessions?.[0] ?? (meta?.lastClaudeSessionId ? { agent: 'claude', id: meta.lastClaudeSessionId } : undefined);
     if (!head || head.agent !== 'claude') return undefined;
     const e = searchIndex.entryById(head.id);
     const lookup = (id: string): string | undefined => index.getSessionName(id);
     return e ? cleanTitle(conversationTitle(archivedFromEntry(e, lookup), lookup).title) : undefined;
+  };
+  setConversationTitleSource(n => {
+    const parsed = parseSessionName(n, getConfig().sessionPrefix);
+    return searchTitleOf(parsed ? index.getSessionMeta(parsed.hash, n) : undefined);
+  });
+  // A killed session is gone from the index: its row reads the kill snapshot.
+  // Kills from before the title was kept fall back to the search index.
+  setKilledTitleSource((hash, e) => {
+    if (!getConfig().followConversationTitle) return undefined;
+    return titles.killedTitleFor(hash, e.meta)
+      ?? (isTitlePinned(e.meta, index.getWorkspace(hash)?.label) ? undefined : searchTitleOf(e.meta));
   });
   setFollowedTitleSource(n => titles.titleFor(n));
   ctx.subscriptions.push(titles, {
-    dispose: () => { setSidebarTitleSource(undefined); setFollowedTitleSource(undefined); setConversationTitleSource(undefined); },
+    dispose: () => { setSidebarTitleSource(undefined); setFollowedTitleSource(undefined); setConversationTitleSource(undefined); setKilledTitleSource(undefined); },
   }, vscode.commands.registerCommand(COMMAND.followTitleAgain, (item?: SessionTreeItem) => {
     if (!(item instanceof SessionTreeItem)) return;
     if (!titles.isPinned(item.session.workspaceHash, item.session.name)) {

@@ -978,15 +978,20 @@ export class KilledSessionItem extends vscode.TreeItem {
   constructor(
     public readonly workspaceHash: string,
     public readonly entry: KilledEntry,
+    // Follow Conversation Title: the conversation's title, shown instead of
+    // the session's own name (which stays in the tooltip), as on live rows.
+    title?: string,
   ) {
-    super(entry.meta.label || entry.name, vscode.TreeItemCollapsibleState.None);
+    const name = entry.meta.label || entry.name;
+    super(title || name, vscode.TreeItemCollapsibleState.None);
     this.id = `kil:${workspaceHash}:${entry.name}:${entry.killedAt}`;
     this.description = `killed ${humanAge(new Date(entry.killedAt))}`;
     this.iconPath = new vscode.ThemeIcon('circle-slash', new vscode.ThemeColor('disabledForeground'));
     this.contextValue = 'killedSession';
     const convs = entry.meta.agentSessions?.length ?? entry.meta.claudeSessionHistory?.length ?? 0;
     this.tooltip = new vscode.MarkdownString(
-      `**${entry.meta.label || entry.name}**\n\n`
+      `**${title || name}**\n\n`
+      + (title ? `Conversation title. Session name: ${name}\n\n` : '')
       + `Killed ${humanAge(new Date(entry.killedAt))}`
       + (convs ? ` · ${convs} recorded conversation${convs === 1 ? '' : 's'}` : '')
       + '\n\nRight-click → Restore Session to bring it back; Start then resumes its conversation.',

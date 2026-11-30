@@ -231,6 +231,15 @@ export class TitleFollower implements vscode.Disposable {
     return this.shown.get(sessionName) ?? persistedTitle(this.index.getSessionMeta(parsed.hash, sessionName));
   }
 
+  /** The title a killed session's row shows: the same rule as a stopped one,
+   *  read from the snapshot taken at kill time (the session is no longer in
+   *  the index). Undefined when following is off or the session was named. */
+  killedTitleFor(hash: string, meta: SessionLabel): string | undefined {
+    if (!this.enabled()) return undefined;
+    if (isTitlePinned(meta, this.index.getWorkspace(hash)?.label)) return undefined;
+    return persistedTitle(meta);
+  }
+
   /** Whether the session keeps its own name instead of the conversation's. */
   isPinned(hash: string, sessionName: string): boolean {
     return isTitlePinned(this.index.getSessionMeta(hash, sessionName), this.index.getWorkspace(hash)?.label);
