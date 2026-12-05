@@ -4460,7 +4460,12 @@ async function cmdAttachTo(index: SessionIndex, item?: SessionTreeItem): Promise
       detail: s.workspacePath,
       sessionName: s.name,
     }));
-    const pick = await vscode.window.showQuickPick<Pick>(picks, { placeHolder: 'Select a session to attach to' });
+    // Match the project name and path too: every project has a "#1".
+    const pick = await vscode.window.showQuickPick<Pick>(picks, {
+      placeHolder: 'Select a session to attach to',
+      matchOnDescription: true,
+      matchOnDetail: true,
+    });
     if (!pick) return;
     name = pick.sessionName;
   }
