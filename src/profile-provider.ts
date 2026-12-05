@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { execFileSync } from 'child_process';
 import { PROFILE_ID, getConfig } from './config';
 import * as tmux from './tmux';
-import { currentWorkspace, sessionName, parseSessionName } from './workspace-id';
+import { currentWorkspace, sessionName, parseSessionName, windowFolderPaths, belongsToWindow } from './workspace-id';
 import { SessionIndex } from './session-manager';
 import { SessionLabel } from './types';
 import { isNativeWindows } from './default-profile';
@@ -133,8 +133,8 @@ export function sessionNameForTerminal(t: vscode.Terminal): string | undefined {
  * never reattach to a "process exited" ghost when a working tab exists.
  *
  * Tab ids repeat across workspaces (every project has a `#1`), so stage 2
- * never takes a tab known to be another session's: one whose shellArgs name
- * it, or whose name the index maps to it (resolveSessionNameForTerminal).
+ * takes a tab only when the index names this session as its one owner
+ * (resolveSessionNameForTerminal): a tab is never handed to two sessions.
  */
 export function findTerminalForSession(name: string): vscode.Terminal | undefined {
   const byArgs: vscode.Terminal[] = [];
@@ -152,37 +152,22 @@ export function findTerminalForSession(name: string): vscode.Terminal | undefine
   for (const t of vscode.window.terminals) {
     if (!t.name || !t.name.endsWith(suffix)) continue;
     if (sessionNameForTerminal(t) !== undefined) continue;
-    if (lookupIndex) {
-      const prefix = getConfig().sessionPrefix;
-      // Two projects can share a folder name: a tab whose label fits this
-      // session is a candidate even when the label fits another one too.
-      if (!tabLabelFits(t, name, lookupIndex, prefix)) {
-        const owner = resolveSessionNameForTerminal(t, lookupIndex, prefix);
-        if (owner !== undefined && owner !== name) continue;
-      }
-    }
+    if (lookupIndex && resolveSessionNameForTerminal(t, lookupIndex, getConfig().sessionPrefix) !== name) continue;
     byName.push(t);
   }
   return byName.find(t => !t.exitStatus) ?? byName[0];
 }
 
-/** The tab's label part (its name without the parked mark and `#<id>`) is
- *  what displayName gives `name`: its custom label, else its workspace's. */
-function tabLabelFits(t: vscode.Terminal, name: string, index: SessionIndex, prefix: string): boolean {
-  const parsed = parseSessionName(name, prefix);
-  if (!parsed) return false;
-  const labelPart = tabLabelPart(t);
-  if (!labelPart) return false;
-  const label = index.getSessionMeta(parsed.hash, name)?.label?.trim();
-  return label ? label === labelPart : index.getWorkspace(parsed.hash)?.label === labelPart;
+/** A tab's name without the parked mark (the extension's, not part of the
+ *  label). */
+function unparkedName(t: vscode.Terminal): string {
+  const name = t.name || '';
+  return (name.startsWith(PARKED_PREFIX.trim()) ? name.slice(PARKED_PREFIX.trim().length) : name).trim();
 }
 
-/** A tab's name without the parked mark (the extension's, not part of the
- *  label) and its `#<id>`. */
+/** A tab's name without the parked mark and its `#<id>`. */
 function tabLabelPart(t: vscode.Terminal): string {
-  const name = t.name || '';
-  const unparked = name.startsWith(PARKED_PREFIX.trim()) ? name.slice(PARKED_PREFIX.trim().length) : name;
-  return unparked.trim().replace(/#\d+\s*$/, '').trim();
+  return unparkedName(t).replace(/#\d+\s*$/, '').trim();
 }
 
 /** The index findTerminalForSession uses to tell same-`#<id>` tabs of
@@ -210,38 +195,47 @@ export function resolveSessionNameForTerminal(
   const m = /#(\d+)\s*$/.exec(t.name || '');
   if (!m) return undefined;
   const tabId = parseInt(m[1], 10);
-  const labelPart = tabLabelPart(t);
 
-  const matches: string[] = [];
-  for (const ws of Object.values(index.getAllWorkspaces())) {
+  // tabId is unique per workspace but not globally: every project has a #1.
+  const matches: { name: string; hash: string }[] = [];
+  for (const [hash, ws] of Object.entries(index.getAllWorkspaces())) {
     for (const sName of Object.keys(ws.sessions || {})) {
       const parsed = parseSessionName(sName, prefix);
-      if (parsed && parsed.tabId === tabId) matches.push(sName);
+      if (parsed && parsed.tabId === tabId) matches.push({ name: sName, hash: parsed.hash || hash });
     }
   }
-  if (matches.length === 1) return matches[0];
   if (matches.length === 0) return undefined;
-  // tabId is unique per workspace but not globally. Disambiguate by the label
-  // part of the tab name, which is either the session's custom label or (when
-  // unlabeled) the workspace label — exactly what displayName() renders.
+  // Several fit: the one whose workspace is open in this window, if exactly
+  // one is; else nobody (a guess would attach, close or rename another
+  // project's tab).
+  const folders = windowFolderPaths();
+  const pick = (fits: typeof matches): string | undefined => {
+    if (fits.length === 1) return fits[0].name;
+    const here = fits.filter(c => belongsToWindow(
+      { workspaceHash: c.hash, workspacePath: index.getWorkspace(c.hash)?.path ?? '' }, folders));
+    return here.length === 1 ? here[0].name : undefined;
+  };
+  // 1. The tab name recorded for the session, as given or followed (Follow
+  //    Conversation Title names a tab after its conversation, not its project).
+  const full = (t.name || '').trim();
+  const bare = unparkedName(t);
+  const byRecorded = matches.filter(c => {
+    const meta = index.getSessionMeta(c.hash, c.name);
+    return [meta?.tabName, meta?.followedTabName].some(n => !!n && (n.trim() === full || n.trim() === bare));
+  });
+  if (byRecorded.length > 0) return pick(byRecorded);
+  // 2. The label part, which displayName() renders: the session's custom
+  //    label, or (when unlabeled) its workspace's.
+  const labelPart = tabLabelPart(t);
   if (labelPart) {
-    for (const sName of matches) {
-      const parsed = parseSessionName(sName, prefix)!;
-      const meta = index.getSessionMeta(parsed.hash, sName);
-      const wsLabel = index.getWorkspace(parsed.hash)?.label;
-      if (meta?.label === labelPart || (!meta?.label && wsLabel === labelPart)) return sName;
-    }
+    const byLabel = matches.filter(c => {
+      const label = index.getSessionMeta(c.hash, c.name)?.label?.trim();
+      return label ? label === labelPart : index.getWorkspace(c.hash)?.label === labelPart;
+    });
+    if (byLabel.length > 0) return pick(byLabel);
   }
-  // Prefer the current window's own workspace before giving up.
-  const cur = currentWorkspace();
-  if (cur) {
-    const own = matches.find(sName => parseSessionName(sName, prefix)?.hash === cur.hash);
-    if (own) return own;
-  }
-  // Still ambiguous → do NOT guess a cross-workspace session. Returning an
-  // arbitrary match would reattach this terminal to a DIFFERENT project's tmux
-  // (and stamp MRU / reveal the wrong folder). Let the PID fallback resolve it.
-  return undefined;
+  // 3. Nothing in the name says whose it is (a title not recorded yet).
+  return pick(matches);
 }
 
 /**

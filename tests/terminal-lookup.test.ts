@@ -24,6 +24,12 @@ function restoredTab(name: string): vscode.Terminal {
 function setTabs(tabs: vscode.Terminal[]): void {
   (vscode.window as unknown as { terminals: vscode.Terminal[] }).terminals = tabs;
 }
+/** The folders open in this window. */
+function setFolders(paths: string[]): void {
+  (vscode.workspace as unknown as { workspaceFolders: unknown }).workspaceFolders = paths.length
+    ? paths.map(p => ({ uri: { fsPath: p }, name: p.split('/').pop() }))
+    : undefined;
+}
 
 let index: SessionIndex;
 beforeEach(() => {
@@ -33,6 +39,7 @@ beforeEach(() => {
   index.recordSession(shopHash, shop1);
   index.recordSession(docsHash, docs1);
   setTerminalLookupIndex(index);
+  setFolders([]);
 });
 
 test('a tab attached to another project\'s #1 is not this session\'s tab', () => {
@@ -67,7 +74,7 @@ test('the right tab wins when both projects\' #1 are open here', () => {
   assert.equal(findTerminalForSession(shop1), shopTab);
 });
 
-test('two projects with the same folder name: each finds its own restored tab', () => {
+test('two projects with the same folder name: the restored tab is this window\'s, never both', () => {
   const aHash = hashPath('/x/app');
   const bHash = hashPath('/y/app');
   const a1 = sessionName('ts', aHash, 1);
@@ -78,6 +85,51 @@ test('two projects with the same folder name: each finds its own restored tab', 
   index.recordSession(bHash, b1);
   const tab = restoredTab('app#1');
   setTabs([tab]);
+  setFolders(['/x/app']);
   assert.equal(findTerminalForSession(a1), tab);
-  assert.equal(findTerminalForSession(b1), tab);
+  assert.equal(findTerminalForSession(b1), undefined);
+  // No folder to tell them apart: neither takes it.
+  setFolders([]);
+  assert.equal(findTerminalForSession(a1), undefined);
+  assert.equal(findTerminalForSession(b1), undefined);
+});
+
+// Follow Conversation Title names a tab after its conversation: the label no
+// longer says which project it is, the recorded tab name does.
+test('a restored tab named by its conversation title is found for its own session', () => {
+  index.setSessionTabName(shopHash, shop1, 'Fix auth #1');
+  setFolders(['/w/shop-api']);
+  const tab = restoredTab('Fix auth #1');
+  setTabs([tab]);
+  assert.equal(findTerminalForSession(shop1), tab);
+  assert.equal(findTerminalForSession(docs1), undefined);
+});
+
+test('multi-root window: the second root\'s titled tab is not given to the first root', () => {
+  index.setSessionTabName(docsHash, docs1, 'Write intro #1');
+  setFolders(['/w/shop-api', '/w/docs-site']);
+  const tab = restoredTab('Write intro #1');
+  setTabs([tab]);
+  assert.equal(findTerminalForSession(docs1), tab);
+  assert.equal(findTerminalForSession(shop1), undefined);
+});
+
+test('another project\'s titled tab attached in this window stays that project\'s', () => {
+  index.setSessionTabName(docsHash, docs1, 'Write intro #1');
+  setFolders(['/w/shop-api']);
+  const tab = restoredTab('Write intro #1');
+  setTabs([tab]);
+  assert.equal(findTerminalForSession(docs1), tab);
+  assert.equal(findTerminalForSession(shop1), undefined);
+});
+
+test('two titled #1 tabs of two projects: each session finds its own', () => {
+  index.setSessionTabName(shopHash, shop1, 'Fix auth #1');
+  index.setSessionTabName(docsHash, docs1, 'Write intro #1');
+  setFolders(['/w/shop-api']);
+  const shopTab = restoredTab('Fix auth #1');
+  const docsTab = restoredTab('Write intro #1');
+  setTabs([shopTab, docsTab]);
+  assert.equal(findTerminalForSession(shop1), shopTab);
+  assert.equal(findTerminalForSession(docs1), docsTab);
 });
