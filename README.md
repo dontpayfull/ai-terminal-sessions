@@ -446,13 +446,15 @@ redrawn whenever any tab's state changes, so with an agent working on
 that window the edit can be thrown away mid-word. Rename from the sidebar
 then; it asks in a box at the top of the window.
 
-### Follow Conversation Title (experimental)
+### Follow Conversation Title
 
-**Enable Follow Conversation Title** in the view's `⋯` menu (off by
-default) names each running session you have not named after the
+Each running session you have not named is named after the
 conversation in it: the title the agent generated, or one set with its
 own `/rename`. Claude, Codex, Grok, Antigravity and OpenCode are
-covered; subagents are not followed.
+covered; subagents are not followed. It is on by default; turn it off
+with **Disable Follow Conversation Title** in the view's `⋯` menu.
+If you used the extension before 0.45.0, it stays off until you
+choose: a message asks at startup.
 
 - The sidebar row takes a new title a couple of seconds after it
   settles. The session's own name stays in the row's tooltip, and the

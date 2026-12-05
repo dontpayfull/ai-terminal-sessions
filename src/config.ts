@@ -161,8 +161,28 @@ export function getConfig(): Config {
     tabStateClear: c.get<string>('tabStateClear', 'seen') === 'timer' ? 'timer' : 'seen',
     tabStateClearMinutes: clampClearMinutes(c.get<number>('tabStateClearMinutes', 30)),
     tabStateDebug: c.get<boolean>('tabStateDebug', false) === true,
-    followConversationTitle: c.get<boolean>('followConversationTitle', false) === true,
+    followConversationTitle: followTitleSetting(c),
   };
+}
+
+/** Set at activation for a user who had the extension before Follow
+ *  Conversation Title was on by default: off until they choose
+ *  (title-follow-default.ts). Undefined: the contributed default applies. */
+let followTitleDefault: boolean | undefined;
+export function setFollowTitleDefault(value: boolean | undefined): void {
+  followTitleDefault = value;
+}
+
+/** True when the user (or a workspace) set Follow Conversation Title
+ *  themselves, as opposed to running on the default. */
+export function followTitleIsExplicit(c = vscode.workspace.getConfiguration('terminalSessions')): boolean {
+  const i = c.inspect<boolean>('followConversationTitle');
+  return i?.workspaceFolderValue !== undefined || i?.workspaceValue !== undefined || i?.globalValue !== undefined;
+}
+
+function followTitleSetting(c: vscode.WorkspaceConfiguration): boolean {
+  if (!followTitleIsExplicit(c) && followTitleDefault !== undefined) return followTitleDefault;
+  return c.get<boolean>('followConversationTitle', true) === true;
 }
 
 export async function setSortMode(mode: SidebarSortMode): Promise<void> {

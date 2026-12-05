@@ -11,6 +11,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the
 - **Show only this window's workspace in the sidebar** ([#7](https://github.com/dontpayfull/ai-terminal-sessions/issues/7)). The view's ⋯ menu has **Show Only This Workspace** / **Show All Workspaces** (setting `terminalSessions.sidebarWorkspaceScope`, `all` by default). With it on, each window lists only its own folders, plus any session of another project attached in one of its tabs, and the view badge counts only those. A workspace with no sessions yet offers a new session, Attach to Session... and the way back. A sidebar text filter says how many matches sit in other workspaces and can include them in that search only. Attach to Session... and Search & Resume Conversations still cover every project.
 - **Sidebar filter results name their project** when they come from more than one project or from outside this window, in either scope: the results are flat rows, and every project has a `#1`.
 
+### Changed
+
+- **Follow Conversation Title is on by default** for new installs, and no longer marked experimental: each session's tab and sidebar row show the title of the conversation in it. If you used the extension before, nothing changes until you choose: a message at startup offers **Turn On** / **Keep Off**, and closing it without a choice keeps it off and asks again at the next start. Turn it off any time with **Disable Follow Conversation Title** in the view's ⋯ menu (setting `terminalSessions.followConversationTitle`). The dialog about Claude Code not writing titles now shows only to users who turned the option on themselves; on the default, a session without a title shows its first prompt.
+
 ### Fixed
 
 - **Attach to Session... can be searched by project.** Typing a project name or path in the picker now finds its sessions; before, only the session row text matched, and every project has a `#1`.

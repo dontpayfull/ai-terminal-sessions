@@ -19,7 +19,8 @@ import { AgentRegistry } from './agents/registry';
 import { ClaudeSearchIndex } from './claude-search';
 import { resolveTmuxNameForTerminalLive, openTerminalForSession, setFollowedTitleSource } from './profile-provider';
 import { parseSessionName } from './workspace-id';
-import { getConfig, COMMAND } from './config';
+import { getConfig, COMMAND, followTitleIsExplicit } from './config';
+import { settleFollowTitleDefault, maybeOfferFollowTitle } from './title-follow-default';
 import { SessionTreeItem } from './sidebar/items';
 import type { SessionLabel } from './types';
 import { registerRevealPath } from './reveal-path';
@@ -50,6 +51,10 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   initNotifications(ctx);
 
   const index = new SessionIndex();
+  // Follow Conversation Title is on by default for new installs; an earlier
+  // user keeps it off until they choose. Settled before anything reads it.
+  settleFollowTitleDefault(ctx, Object.values(index.getAllWorkspaces())
+    .some(ws => Object.keys(ws.sessions ?? {}).length > 0));
   // Before anything that can remove a session: removeSession() drops the note too.
   const notes = initNoteStore();
   ctx.subscriptions.push(notes);
@@ -114,7 +119,12 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   });
   // Agent state in the tab description: pointless before there is a session.
   queuePrompt(ctx, async () => { if (hasSessions()) await maybeOfferDescriptionTemplate(ctx); });
-  queuePrompt(ctx, async () => { if (getConfig().followConversationTitle) await maybeOfferTitleFix(ctx, 'startup'); });
+  queuePrompt(ctx, () => maybeOfferFollowTitle(ctx));
+  // Only for a user who turned it on: on the default, a session with no
+  // generated title quietly shows its first prompt.
+  queuePrompt(ctx, async () => {
+    if (getConfig().followConversationTitle && followTitleIsExplicit()) await maybeOfferTitleFix(ctx, 'startup');
+  });
 
   const statusBar = new StatusBar(index);
   statusBar.start();
