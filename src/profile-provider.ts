@@ -221,7 +221,7 @@ export async function findVerifiedTabForSession(name: string): Promise<vscode.Te
  * trimmed the shellArgs and (b) the user renamed the tab so it no longer carries
  * the `#<tabId>` we'd otherwise match on. Rename-proof and reload-proof.
  */
-async function tmuxNameFromTerminalProcess(t: vscode.Terminal): Promise<string | undefined> {
+export async function tmuxNameFromTerminalProcess(t: vscode.Terminal): Promise<string | undefined> {
   let pid: number | undefined;
   try { pid = await t.processId; } catch { pid = undefined; }
   if (!pid) return undefined;

@@ -224,6 +224,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
         e.affectsConfiguration('terminalSessions.showBackgroundFolder') ||
         e.affectsConfiguration('terminalSessions.showActivityFolder') ||
         e.affectsConfiguration('terminalSessions.showKilledFolder') ||
+        e.affectsConfiguration('terminalSessions.sidebarWorkspaceScope') ||
         e.affectsConfiguration('terminalSessions.tabStateText') ||
         e.affectsConfiguration('terminalSessions.tabStateClear') ||
         e.affectsConfiguration('terminalSessions.tabStateClearMinutes') ||

@@ -6,6 +6,8 @@ import {
   sessionName,
   parseSessionName,
   currentWorkspace,
+  windowFolderPaths,
+  belongsToWindow,
 } from '../src/workspace-id';
 
 test('hashPath produces deterministic 8-character hex strings', () => {
@@ -114,4 +116,41 @@ test('currentWorkspace returns workspace info or undefined when no folder is ope
   } finally {
     wsWorkspace.workspaceFolders = originalFolders;
   }
+});
+
+test('windowFolderPaths lists every root of a multi-root window', () => {
+  const wsWorkspace = vscode.workspace as Record<string, unknown>;
+  const originalFolders = wsWorkspace.workspaceFolders;
+  try {
+    wsWorkspace.workspaceFolders = undefined;
+    assert.deepEqual(windowFolderPaths(), []);
+    wsWorkspace.workspaceFolders = [
+      { uri: vscode.Uri.file('/w/app'), name: 'app', index: 0 },
+      { uri: vscode.Uri.file('/w/lib'), name: 'lib', index: 1 },
+    ];
+    assert.deepEqual(windowFolderPaths(), ['/w/app', '/w/lib']);
+  } finally {
+    wsWorkspace.workspaceFolders = originalFolders;
+  }
+});
+
+test('belongsToWindow matches by folder hash or folder path, never by containment', () => {
+  const folders = ['/w/app', '/w/lib'];
+  // Keyed by the first root (the usual case).
+  assert.equal(belongsToWindow({ workspaceHash: hashPath('/w/app'), workspacePath: '' }, folders), true);
+  // Keyed by the second root of a multi-root window.
+  assert.equal(belongsToWindow({ workspaceHash: hashPath('/w/lib'), workspacePath: '/w/lib' }, folders), true);
+  // Same folder recorded with a trailing slash: matched by path.
+  assert.equal(belongsToWindow({ workspaceHash: hashPath('/w/app/'), workspacePath: '/w/app/' }, folders), true);
+  // Another window's project.
+  assert.equal(belongsToWindow({ workspaceHash: hashPath('/w/other'), workspacePath: '/w/other' }, folders), false);
+  // Sibling whose name only starts with a root's name.
+  assert.equal(belongsToWindow({ workspaceHash: hashPath('/w/app-2'), workspacePath: '/w/app-2' }, folders), false);
+  // Parent of a root is not this window's.
+  assert.equal(belongsToWindow({ workspaceHash: hashPath('/w'), workspacePath: '/w' }, folders), false);
+  // This window is opened on a parent folder; another window has a project
+  // beneath it open: that project stays the other window's.
+  assert.equal(belongsToWindow({ workspaceHash: hashPath('/w/app/pkg'), workspacePath: '/w/app/pkg' }, ['/w/app']), false);
+  // No folders open: nothing belongs.
+  assert.equal(belongsToWindow({ workspaceHash: hashPath('/w/app'), workspacePath: '/w/app' }, []), false);
 });

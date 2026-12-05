@@ -502,12 +502,15 @@ export class ClaudeTracker {
 
   /** Waiting/working/unread counts for the activity-bar badge, computed only
    *  over the tracker's live snapshot map (the only sessions that can be
-   *  waiting/working) instead of statSync-ing every session ever recorded. */
-  attentionCounts(): { waiting: number; working: number; unread: number } {
+   *  waiting/working) instead of statSync-ing every session ever recorded.
+   *  `include` limits the count to the sessions it accepts (the sidebar's
+   *  workspace scope). */
+  attentionCounts(include?: (name: string) => boolean): { waiting: number; working: number; unread: number } {
     let waiting = 0;
     let working = 0;
     let unread = 0;
     for (const name of this.snapshots.keys()) {
+      if (include && !include(name)) continue;
       const snap = this.getSnapshot(name);
       if (!snap) continue;
       if (snap.state === 'waiting') waiting++;

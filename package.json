@@ -359,6 +359,19 @@
           "default": "all",
           "description": "Filter the sidebar by session state. Click the filter icon in the sidebar title bar to switch interactively."
         },
+        "terminalSessions.sidebarWorkspaceScope": {
+          "type": "string",
+          "enum": [
+            "all",
+            "current"
+          ],
+          "enumDescriptions": [
+            "List every workspace that has sessions, from every window (default).",
+            "List only the folders open in this window, plus the single sessions of other projects attached in this window's terminal tabs."
+          ],
+          "default": "all",
+          "description": "Which workspaces the sidebar tree lists, in every window: with 'current', each window lists its own. The view badge counts the same sessions. Attach to Session... and Search & Resume Conversations still cover every project. Switch from the view's ⋯ menu (Show Only This Workspace / Show All Workspaces)."
+        },
         "terminalSessions.showNotesFolder": {
           "type": "boolean",
           "default": true,
@@ -805,6 +818,21 @@
         "command": "terminalSessions.pickFilterMode",
         "title": "Terminal Sessions: Change Sidebar Filter",
         "icon": "$(filter)"
+      },
+      {
+        "command": "terminalSessions.showOnlyThisWorkspace",
+        "title": "Show Only This Workspace",
+        "category": "Terminal Sessions"
+      },
+      {
+        "command": "terminalSessions.showAllWorkspaces",
+        "title": "Show All Workspaces",
+        "category": "Terminal Sessions"
+      },
+      {
+        "command": "terminalSessions.filterIncludeOtherWorkspaces",
+        "title": "Include Other Workspaces in Sidebar Filter",
+        "category": "Terminal Sessions"
       },
       {
         "command": "terminalSessions.findSession",
@@ -1284,6 +1312,18 @@
           "when": "terminalSessions.backgroundFolderEnabled"
         },
         {
+          "command": "terminalSessions.showOnlyThisWorkspace",
+          "when": "!terminalSessions.workspaceScopeCurrent && workspaceFolderCount > 0"
+        },
+        {
+          "command": "terminalSessions.showAllWorkspaces",
+          "when": "terminalSessions.workspaceScopeCurrent && workspaceFolderCount > 0"
+        },
+        {
+          "command": "terminalSessions.filterIncludeOtherWorkspaces",
+          "when": "false"
+        },
+        {
           "command": "terminalSessions.enableActivityFolder",
           "when": "!terminalSessions.activityFolderEnabled"
         },
@@ -1613,6 +1653,16 @@
           "command": "terminalSessions.pickFilterMode",
           "when": "view == terminalSessions.sessions",
           "group": "navigation@1.5"
+        },
+        {
+          "command": "terminalSessions.showOnlyThisWorkspace",
+          "when": "view == terminalSessions.sessions && !terminalSessions.workspaceScopeCurrent && workspaceFolderCount > 0",
+          "group": "1_view@1.5"
+        },
+        {
+          "command": "terminalSessions.showAllWorkspaces",
+          "when": "view == terminalSessions.sessions && terminalSessions.workspaceScopeCurrent && workspaceFolderCount > 0",
+          "group": "1_view@1.5"
         },
         {
           "command": "terminalSessions.newPersistent",
@@ -2174,6 +2224,11 @@
         "view": "terminalSessions.sessions",
         "when": "terminalSessions.noSessions && terminalSessions.nativeWindows",
         "contents": "Terminal Sessions needs tmux, which does not run on Windows. Open this folder in WSL or over Remote-SSH and install the extension there.\n[How to use WSL](https://code.visualstudio.com/docs/remote/wsl)"
+      },
+      {
+        "view": "terminalSessions.sessions",
+        "when": "terminalSessions.scopeEmpty && !terminalSessions.nativeWindows",
+        "contents": "No sessions in this workspace yet. The sidebar shows only this window's workspace, so your other projects' sessions are hidden here.\n[Open a Persistent Terminal](command:terminalSessions.newPersistent)\n[Attach to Session...](command:terminalSessions.attachTo)\nTo list every project again, in every window: [Show All Workspaces](command:terminalSessions.showAllWorkspaces)."
       }
     ],
     "views": {

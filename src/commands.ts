@@ -8,7 +8,7 @@ import { SessionIndex, enrichSessions } from './session-manager';
 import { openTerminalForSession, findTerminalForSession, findVerifiedTabForSession, metaIconAndColor, sessionNameForTerminal, resolveTmuxNameForTerminalLive, nextSafeTabId, PARKED_PREFIX, setTabRetitler, followedTitleFor } from './profile-provider';
 import { currentWorkspace, hashPath, sessionName as buildSessionName, parseSessionName } from './workspace-id';
 import { SessionTreeItem, SubagentTreeItem, GroupTreeItem, WorkspaceTreeItem, KilledSessionItem, SessionsFolderItem, BranchClusterItem } from './sidebar/items';
-import { refreshSidebar, collapseAllSessions, revealSessionInSidebar, setSidebarTextFilter, getSidebarTextFilter } from './sidebar/tree-provider';
+import { refreshSidebar, collapseAllSessions, revealSessionInSidebar, setSidebarTextFilter, getSidebarTextFilter, includeOtherWorkspacesInFilter } from './sidebar/tree-provider';
 import { SessionInfo } from './types';
 import { humanAge, sleep } from './util';
 import { maybeOfferRestore } from './restore';
@@ -341,6 +341,9 @@ export function registerCommands(
     }),
     vscode.commands.registerCommand(COMMAND.pickSortMode, () => cmdPickSortMode(index)),
     vscode.commands.registerCommand(COMMAND.pickFilterMode, () => cmdPickFilterMode()),
+    vscode.commands.registerCommand(COMMAND.showOnlyThisWorkspace, () => cmdSetTabStateOption('sidebarWorkspaceScope', 'current')),
+    vscode.commands.registerCommand(COMMAND.showAllWorkspaces, () => cmdSetTabStateOption('sidebarWorkspaceScope', 'all')),
+    vscode.commands.registerCommand(COMMAND.filterIncludeOtherWorkspaces, () => includeOtherWorkspacesInFilter()),
     vscode.commands.registerCommand(COMMAND.searchSessions, () => cmdSearchSessions(index, registry, claudeTracker)),
     vscode.commands.registerCommand(COMMAND.filterSessions, () => cmdFilterSessions()),
     vscode.commands.registerCommand(COMMAND.clearSidebarTextFilter, () => setSidebarTextFilter(undefined)),
@@ -4751,6 +4754,8 @@ export async function syncSpecialFolderContexts(): Promise<void> {
   await vscode.commands.executeCommand('setContext', 'terminalSessions.backgroundFolderEnabled', cfg.showBackgroundFolder);
   await vscode.commands.executeCommand('setContext', 'terminalSessions.activityFolderEnabled', cfg.showActivityFolder);
   await vscode.commands.executeCommand('setContext', 'terminalSessions.killedFolderEnabled', cfg.showKilledFolder);
+  // Sidebar workspace scope: the ⋯ menu offers the other mode.
+  await vscode.commands.executeCommand('setContext', 'terminalSessions.workspaceScopeCurrent', cfg.sidebarWorkspaceScope === 'current');
   // Agent state on the native terminal tabs: on/off, and how a mark clears.
   await vscode.commands.executeCommand('setContext', 'terminalSessions.tabStateEnabled', cfg.tabStateText === 'on');
   // Agent details nested under the session rows: on unless the mode is 'off'.
@@ -4759,9 +4764,10 @@ export async function syncSpecialFolderContexts(): Promise<void> {
 }
 
 /** Same scope rule as the folder toggles: write where the value is defined.
- *  Also serves the sidebar details toggle, which writes the same way. */
+ *  Also serves the sidebar details toggle and Show Only This Workspace / Show
+ *  All Workspaces, which write the same way (the settings listener refreshes). */
 async function cmdSetTabStateOption(
-  key: 'tabStateText' | 'tabStateClear' | 'tabStateClearMinutes' | 'claudeSidebarDetails' | 'followConversationTitle',
+  key: 'tabStateText' | 'tabStateClear' | 'tabStateClearMinutes' | 'claudeSidebarDetails' | 'followConversationTitle' | 'sidebarWorkspaceScope',
   value: string | number | boolean,
 ): Promise<void> {
   const c = vscode.workspace.getConfiguration('terminalSessions');

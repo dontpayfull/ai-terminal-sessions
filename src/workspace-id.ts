@@ -1,6 +1,7 @@
 import * as crypto from 'crypto';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import type { SessionInfo } from './types';
 
 export function hashPath(p: string): string {
   return crypto.createHash('sha256').update(p).digest('hex').slice(0, 8);
@@ -22,6 +23,25 @@ export function currentWorkspace(): CurrentWorkspace | undefined {
     hash: hashPath(p),
     label: first.name || path.basename(p),
   };
+}
+
+/** Paths of every folder open in this window (all roots of a multi-root
+ *  workspace, not just the first one `currentWorkspace` keys sessions by). */
+export function windowFolderPaths(): string[] {
+  return (vscode.workspace.workspaceFolders ?? []).map(f => f.uri.fsPath).filter(p => p !== '');
+}
+
+/** True when a sidebar workspace belongs to this window: its index hash, or
+ *  its recorded path, is one of the window's folders. Containment is NOT
+ *  enough: a window opened on a parent folder would otherwise claim every
+ *  project another window has open beneath it. */
+export function belongsToWindow(
+  ws: Pick<SessionInfo, 'workspaceHash' | 'workspacePath'>,
+  folders: readonly string[],
+): boolean {
+  if (folders.some(f => hashPath(f) === ws.workspaceHash)) return true;
+  const p = ws.workspacePath;
+  return !!p && folders.some(f => path.resolve(f) === path.resolve(p));
 }
 
 export function sessionName(prefix: string, hash: string, tabId: number): string {

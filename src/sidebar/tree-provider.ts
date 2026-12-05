@@ -5,7 +5,9 @@ import { getConfig, setSortMode, VIEW_ID, SidebarSortMode, STOPPED_URI_SCHEME, B
 import { WorkspaceTreeItem, GroupTreeItem, BranchClusterItem, SessionTreeItem, SubagentTreeItem, SubagentsFolderItem, FavoritesFolderItem, OpenFolderItem, ActiveFolderItem, BackgroundFolderItem, ActivityFolderItem, KilledFolderItem, KilledSessionItem, CleanupNoticeItem, FilterHeaderItem, NotesFolderItem, NoteTreeItem, NoteRow, SessionsFolderItem, buildClaudeDetails, DETAIL_URI, DETAIL_COLOR } from './items';
 import { NoteStore } from '../notes';
 import { shouldShowCleanupNotice, readClaudeCleanupDays, countExpiringTranscripts, ExpiryInfo } from '../notices';
-import { sessionNameForTerminal, resolveTmuxNameForTerminalLive } from '../profile-provider';
+import { sessionNameForTerminal, resolveTmuxNameForTerminalLive, tmuxNameFromTerminalProcess } from '../profile-provider';
+import { windowFolderPaths } from '../workspace-id';
+import { scopeSessions, nameInScope, AttachedTabs, WorkspaceScope } from './workspace-scope';
 import { SessionInfo, KilledEntry } from '../types';
 import { ClaudeTracker } from '../claude-tracker';
 import { TagsFolderItem, TagTreeItem, TagSeparatorItem, TagView, tagMemberPrefix, tagOfMemberRow } from './tag-items';
@@ -194,6 +196,9 @@ class SessionsTreeProvider
     if (raw === this.textFilterRaw) return;
     this.textFilterRaw = raw;
     this.textFilterTokens = raw ? raw.toLowerCase().split(/\s+/) : [];
+    // Widening to other workspaces lasts while the search is refined, and
+    // ends with the filter.
+    if (!raw) this.filterAllWorkspaces = false;
     this.refresh();
   }
 
@@ -367,6 +372,49 @@ class SessionsTreeProvider
    *  refresh would add up, but a tmux client can also appear a moment after a
    *  reload while the pty host reconnects. */
   private openNameCache = new WeakMap<vscode.Terminal, { name?: string; at: number }>();
+  private attachedTabs = new AttachedTabs(sessionNameForTerminal, tmuxNameFromTerminalProcess);
+  // Foreign workspaces of the last root pass listed only for their attached
+  // sessions (undefined = scope off, everything listed).
+  private attachedOnly: WorkspaceScope['attachedOnly'] | undefined;
+  // The live text filter also searches workspaces the scope hides (window-local,
+  // cleared with the filter).
+  private filterAllWorkspaces = false;
+
+  /** A workspace's sessions as the tree lists them: a foreign workspace shown
+   *  only for its attached sessions keeps just those. */
+  private scopedTo(sessions: SessionInfo[], hash: string): SessionInfo[] {
+    const ws = sessions.filter(s => s.workspaceHash === hash);
+    const only = this.attachedOnly?.get(hash);
+    return only ? ws.filter(s => only.has(s.name)) : ws;
+  }
+
+  /** For the view badge: does this tmux session count in this window? Same
+   *  rule as the root; undefined when the scope is off. Synchronous and
+   *  independent of the tree, which may be hidden and never rendered. */
+  badgeScope(): ((name: string) => boolean) | undefined {
+    const cfg = getConfig();
+    if (!scopeIsActive(cfg)) return undefined;
+    const folders = windowFolderPaths();
+    const attached = this.attachedTabs.known();
+    const pathOf = (hash: string): string => this.index.getWorkspace(hash)?.path ?? '';
+    return (name: string): boolean => nameInScope(name, cfg.sessionPrefix, folders, attached, pathOf);
+  }
+
+  includeOtherWorkspacesInFilter(): void {
+    if (this.filterAllWorkspaces || this.textFilterTokens.length === 0) return;
+    this.filterAllWorkspaces = true;
+    this.refresh();
+  }
+
+  filterSearchesAllWorkspaces(): boolean { return this.filterAllWorkspaces; }
+
+  /** Run the tab lookups the badge cannot wait for (the tree may be hidden
+   *  and never render). True when the attached set changed. */
+  async refreshAttachedTabs(): Promise<boolean> {
+    const before = this.attachedTabs.known();
+    const after = await this.attachedTabs.resolve();
+    return before.size !== after.size || [...after].some(n => !before.has(n));
+  }
   // Last rendered "Open Sessions" parent per workspace, so getParent() can hand
   // reveal() the wrapper the Active/Background folders nest under (when both
   // rendered); absent → those folders sit at the workspace root.
@@ -451,6 +499,10 @@ class SessionsTreeProvider
         const n = sessionNameForTerminal(t) ?? await this.resolveOpenName(t);
         if (n && !pos.has(n)) pos.set(n, pos.size);
       }
+      // The tab-label lookup above can pick the wrong project for a restored
+      // tab; the verified attachments (what the workspace scope trusts) count
+      // as open too.
+      for (const n of this.attachedTabs.known()) if (!pos.has(n)) pos.set(n, pos.size);
       // A parked tab (stopped, tab kept) is open but not running.
       const open = allWsSessions
         .filter(s => pos.has(s.name) && !s.stopped)
@@ -475,7 +527,9 @@ class SessionsTreeProvider
       const list = activityOrder(allWsSessions).slice(0, Math.max(1, cfg.activityLimit));
       out.push(new ActivityFolderItem(hash, list));
     }
-    if (cfg.showKilledFolder) {
+    // The graveyard comes from the index, not the session list: a foreign
+    // workspace listed only for its attached sessions keeps it hidden.
+    if (cfg.showKilledFolder && !this.attachedOnly?.has(hash)) {
       const entries = this.index.getKilled(hash).slice(0, Math.max(1, cfg.killedLimit));
       if (entries.length > 0) out.push(new KilledFolderItem(hash, entries));
     }
@@ -571,7 +625,9 @@ class SessionsTreeProvider
       if ((g.parentGroupId ?? undefined) !== parentGroupId) continue;
       const isMaster = g.kind === 'master';
       const visibleSessions = sessionsUnder(gid);
-      if (cfg.sidebarFilterMode !== 'all' && visibleSessions.length === 0) continue;
+      // A foreign workspace listed only for its attached sessions shows no
+      // group those sessions are not in.
+      if ((cfg.sidebarFilterMode !== 'all' || this.attachedOnly?.has(hash)) && visibleSessions.length === 0) continue;
       const childCount = isMaster
         ? Object.values(groups).filter(cg => cg.parentGroupId === gid).length
         : 0;
@@ -674,9 +730,31 @@ class SessionsTreeProvider
     if (!el) {
       void vscode.commands.executeCommand('setContext', 'terminalSessions.noSessions', sessions.length === 0);
     }
-    let filtered = sessions;
-    if (cfg.sidebarFilterMode === 'running') filtered = sessions.filter(s => !s.stopped);
-    else if (cfg.sidebarFilterMode === 'stopped') filtered = sessions.filter(s => s.stopped);
+    // Workspace scope "current": the root lists only this window's workspaces,
+    // plus the single sessions of other projects attached in this window's
+    // tabs (see scopeSessions). The split is kept for the deeper levels, which
+    // re-read the full list (scopedTo), and for the view badge. No folder open
+    // → no "this workspace" to scope to, so everything stays listed.
+    const allSessions = sessions;
+    let hiddenByScope: SessionInfo[] = [];
+    if (!el) {
+      if (scopeIsActive(cfg)) {
+        const scope = scopeSessions(sessions, windowFolderPaths(), await this.attachedTabs.resolve());
+        this.attachedOnly = scope.attachedOnly;
+        hiddenByScope = scope.hidden;
+        sessions = scope.shown;
+      } else {
+        this.attachedOnly = undefined;
+      }
+      // This window's workspace is empty while others have sessions: the
+      // scoped welcome (package.json viewsWelcome) offers a first session,
+      // Attach, and the way back to every workspace.
+      void vscode.commands.executeCommand('setContext', 'terminalSessions.scopeEmpty',
+        allSessions.length > 0 && sessions.length === 0);
+    }
+    const passState = (s: SessionInfo): boolean => (cfg.sidebarFilterMode === 'running' ? !s.stopped
+      : cfg.sidebarFilterMode === 'stopped' ? !!s.stopped : true);
+    const filtered = sessions.filter(passState);
 
     if (!el) {
       // Active text filter → flat result list instead of the grouped tree.
@@ -692,17 +770,34 @@ class SessionsTreeProvider
         const groupNameOf = (s: SessionInfo): string | undefined => s.groupId
           ? this.index.getWorkspace(s.workspaceHash)?.groups?.[s.groupId]?.name
           : undefined;
-        const matches = filtered.filter(s => {
+        const matchesFilter = (s: SessionInfo): boolean => {
           const hay = [s.label, sidebarTitle?.(s.name), s.name, s.folderPath, s.workspacePath, s.workspaceLabel,
             groupNameOf(s), this.notes.get(s.workspaceHash, s.name)?.text, ...(s.tags ?? []).map(t => `#${t}`)]
             .filter(Boolean).join(' ').toLowerCase();
           return this.textFilterTokens.every(t => hay.includes(t));
-        });
+        };
+        // "Search other workspaces too" (the footer row below) widens only
+        // this search, in this window; the scope setting is untouched.
+        const pool = this.filterAllWorkspaces ? allSessions.filter(passState) : filtered;
+        const matches = pool.filter(matchesFilter);
         const out: vscode.TreeItem[] = [new FilterHeaderItem(this.textFilterRaw!, matches.length)];
         for (const s of sortSessions(matches, cfg.sidebarSortMode)) {
           const item = this.makeSessionItem(s, cfg, false, false);
           item.id = `flt:${item.id}`;
           out.push(item);
+        }
+        if (!this.filterAllWorkspaces) {
+          const elsewhere = hiddenByScope.filter(passState).filter(matchesFilter).length;
+          if (elsewhere > 0) {
+            const item = new vscode.TreeItem(
+              `${elsewhere} more ${elsewhere === 1 ? 'match' : 'matches'} in other workspaces`,
+              vscode.TreeItemCollapsibleState.None);
+            item.description = 'click to include';
+            item.tooltip = 'Include the other workspaces in this search only. The sidebar still shows only this workspace.';
+            item.iconPath = new vscode.ThemeIcon('search-expand-results');
+            item.command = { command: 'terminalSessions.filterIncludeOtherWorkspaces', title: 'Include Other Workspaces' };
+            out.push(item);
+          }
         }
         return out;
       }
@@ -722,9 +817,10 @@ class SessionsTreeProvider
           item.iconPath = new vscode.ThemeIcon('filter');
           return [item];
         }
-        // Nothing at all: an empty result lets the viewsWelcome in package.json
-        // render, with the first-session and make-+-persistent buttons. A
-        // placeholder row here would hide it.
+        // Nothing at all, or nothing in this workspace under the scope: an
+        // empty result lets the matching viewsWelcome in package.json render
+        // (first-session buttons; the scoped one adds Attach and Show All
+        // Workspaces). A placeholder row here would hide it.
         return [];
       }
       const grouped = groupByWorkspace(filtered);
@@ -761,6 +857,13 @@ class SessionsTreeProvider
           wsPath,
           allByWorkspace.get(hash) ?? ordered,
         );
+        if (this.attachedOnly?.has(hash)) {
+          const counts = typeof wsItem.description === 'string' && wsItem.description ? `${wsItem.description} · ` : '';
+          wsItem.description = `${counts}attached here`;
+          if (wsItem.tooltip instanceof vscode.MarkdownString) {
+            wsItem.tooltip.appendMarkdown('\n\nAnother project: listed only for the sessions attached in this window\'s terminal tabs.');
+          }
+        }
         this.lastWorkspaceItems.set(hash, wsItem);
         out.push(wsItem);
       }
@@ -769,7 +872,7 @@ class SessionsTreeProvider
     if (el instanceof WorkspaceTreeItem) {
       // Root container: top-level masters + top-level normal groups + ungrouped
       // sessions, all sharing one sortOrder pool (interleaved via drag-drop).
-      const allWsSessions = sessions.filter(s => s.workspaceHash === el.workspaceHash);
+      const allWsSessions = this.scopedTo(sessions, el.workspaceHash);
       const pinned = await this.specialFolders(el.workspaceHash, allWsSessions, cfg);
       this.lastSessionsFolders.delete(el.workspaceHash);
       // Decided without rendering the rows: renderContainer caches every row it
@@ -787,7 +890,7 @@ class SessionsTreeProvider
       return [...pinned, folder];
     }
     if (el instanceof SessionsFolderItem) {
-      const allWsSessions = sessions.filter(s => s.workspaceHash === el.workspaceHash);
+      const allWsSessions = this.scopedTo(sessions, el.workspaceHash);
       return this.renderContainer(el.workspaceHash, undefined, allWsSessions, cfg);
     }
     if (el instanceof NotesFolderItem) {
@@ -843,7 +946,7 @@ class SessionsTreeProvider
       return el.entries.map(e => new KilledSessionItem(el.workspaceHash, e, killedTitle?.(el.workspaceHash, e)));
     }
     if (el instanceof GroupTreeItem) {
-      const allWsSessions = sessions.filter(s => s.workspaceHash === el.workspaceHash);
+      const allWsSessions = this.scopedTo(sessions, el.workspaceHash);
       if (el.kind === 'master') {
         // Master container: its child masters + child normal groups. No
         // sessions appear directly under a master.
@@ -1292,6 +1395,19 @@ export function registerSidebar(
         updateTreeViewDescription();
         provider?.refresh();
       }
+      // The tree itself is refreshed by extension.ts's settings listener.
+      if (e.affectsConfiguration('terminalSessions.sidebarWorkspaceScope')) {
+        updateTreeViewDescription();
+        updateBadge();
+      }
+    }),
+    // A folder added to or removed from this window changes what "this
+    // workspace" covers, and whether a folderless window scopes at all.
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      if (getConfig().sidebarWorkspaceScope !== 'current') return;
+      updateTreeViewDescription();
+      provider?.refresh();
+      updateBadge();
     }),
   );
 
@@ -1303,22 +1419,28 @@ export function registerSidebar(
     // Count only sessions the tracker is actively watching (its in-memory
     // snapshot map) instead of statSync-ing every session ever recorded in the
     // index on every event — only live sessions can be waiting/working anyway.
-    const { waiting, working, unread } = claude.attentionCounts();
+    // Under Show Only This Workspace, only what this window lists counts.
+    const inScope = provider?.badgeScope();
+    // Fill the verified tab lookups in the background; count again once they
+    // change what is in scope (a second pass finds nothing new and stops).
+    if (inScope) void provider?.refreshAttachedTabs().then(changed => { if (changed) updateBadge(); });
+    const { waiting, working, unread } = claude.attentionCounts(inScope);
+    const where = inScope ? ' in this window' : '';
     if (waiting > 0) {
       treeView.badge = {
         value: waiting,
-        tooltip: `${waiting} agent session${waiting === 1 ? '' : 's'} waiting for you`,
+        tooltip: `${waiting} agent session${waiting === 1 ? '' : 's'} waiting for you${where}`,
       };
     } else if (unread > 0) {
       // Finished results you haven't looked at yet outrank "still working".
       treeView.badge = {
         value: unread,
-        tooltip: `${unread} agent session${unread === 1 ? '' : 's'} finished since you looked`,
+        tooltip: `${unread} agent session${unread === 1 ? '' : 's'} finished since you looked${where}`,
       };
     } else if (working > 0) {
       treeView.badge = {
         value: working,
-        tooltip: `${working} agent session${working === 1 ? '' : 's'} working`,
+        tooltip: `${working} agent session${working === 1 ? '' : 's'} working${where}`,
       };
     } else {
       treeView.badge = undefined;
@@ -1346,6 +1468,13 @@ export function registerSidebar(
 }
 
 export function refreshSidebar(): void { provider?.refresh(); }
+
+/** Window-local: the live text filter also searches the workspaces Show Only
+ *  This Workspace hides, until the filter changes or clears. */
+export function includeOtherWorkspacesInFilter(): void {
+  provider?.includeOtherWorkspacesInFilter();
+  updateTreeViewDescription();
+}
 
 /** Set/clear the live text filter (undefined or '' clears). The view's
  *  description mirrors the state so a forgotten filter is always visible. */
@@ -1416,14 +1545,23 @@ export async function revealSessionInSidebar(
   } catch { /* reveal can throw if the item is stale — ignore */ }
 }
 
+/** The workspace scope really narrows this window: set to `current` AND a
+ *  folder is open (a folderless window has no "this workspace" and lists all). */
+function scopeIsActive(cfg: ReturnType<typeof getConfig>): boolean {
+  return cfg.sidebarWorkspaceScope === 'current' && windowFolderPaths().length > 0;
+}
+
 function updateTreeViewDescription(): void {
   if (!treeViewRef) return;
   const cfg = getConfig();
   const textQ = provider?.getTextFilter();
-  if (textQ) treeViewRef.description = `filter: ${textQ}`;
-  else if (cfg.sidebarFilterMode === 'running') treeViewRef.description = 'Running only';
-  else if (cfg.sidebarFilterMode === 'stopped') treeViewRef.description = 'Stopped only';
-  else treeViewRef.description = undefined;
+  const parts: string[] = [];
+  const wide = !!textQ && provider?.filterSearchesAllWorkspaces();
+  if (scopeIsActive(cfg) && !wide) parts.push('This workspace');
+  if (textQ) parts.push(wide ? `filter: ${textQ} (all workspaces)` : `filter: ${textQ}`);
+  else if (cfg.sidebarFilterMode === 'running') parts.push('Running only');
+  else if (cfg.sidebarFilterMode === 'stopped') parts.push('Stopped only');
+  treeViewRef.description = parts.length > 0 ? parts.join(' · ') : undefined;
 }
 
 /**

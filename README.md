@@ -624,6 +624,7 @@ Two extra link detectors on top of VS Code's built-in one. Both read the **rende
 
 ### Filter, groups & navigation
 - **Filter modes** — show `all`, only `running`, or only `stopped` sessions via the `$(filter)` icon in the title bar (`terminalSessions.sidebarFilterMode`)
+- **Only this workspace** — with several windows open, `Show Only This Workspace` in the view's ⋯ menu makes each window list only its own folders (plus single sessions of other projects attached in its tabs); the view badge counts the same sessions. `Show All Workspaces` brings every project back. Attach and Search & Resume still cover every project (`terminalSessions.sidebarWorkspaceScope`)
 - **Stop / Start a session** — pause a session (kills the tmux session but keeps the row, with its label, icon, color, and agent history) and start it again later, instead of killing it outright. Stopped rows get an inline `$(play)`
 - **Groups & master groups** — organize sessions under named groups, and groups under master groups, via right-click `New Group…` / `New Master Group…` / `Move to Group…`, with drag-and-drop and per-group rename/delete. Purely organizational; the underlying tmux sessions are untouched
 - **Re-attach All Terminals** — one click (`$(debug-restart)` in the title bar) reconnects every session tab in panel order, so the orange/disconnected tabs you get after a Cursor restart come back too. tmux keeps running; only each tab's connection is new, so the agents carry on
@@ -869,6 +870,7 @@ The extension runs on the workspace side (remote when connected over SSH, local 
 | `Terminal Sessions: Resume Conversation by ID...` | Resume one conversation from its id or from a resume link |
 | `Terminal Sessions: Resume Other Session...` | Resume a different past conversation into the current session (cross-agent) |
 | `Terminal Sessions: Change Sidebar Filter` | Show all / running-only / stopped-only sessions |
+| `Terminal Sessions: Show Only This Workspace` / `Show All Workspaces` | List only this window's workspaces in the sidebar, or every workspace |
 | `Terminal Sessions: Change Sidebar Sort` | Pick custom / recently-used / creation-order / alphabetical |
 | `Terminal Sessions: New Master Group...` | Create a master group to hold other groups |
 | `Terminal Sessions: Test Native Notification` | Fire a sample notification to check your OS setup |
@@ -929,6 +931,7 @@ The extension runs on the workspace side (remote when connected over SSH, local 
 | `terminalSessions.pruneAfterDays` | `14` | Offer to prune sessions idle longer than this (`0` to disable) |
 | `terminalSessions.sidebarSortMode` | `"created"` | `custom`, `mru`, `created`, or `alphabetical` |
 | `terminalSessions.sidebarFilterMode` | `"all"` | Filter sidebar by state: `all`, `running`, or `stopped` |
+| `terminalSessions.sidebarWorkspaceScope` | `"all"` | Workspaces the sidebar lists: `all`, or `current` (each window lists only its own folders) |
 | `terminalSessions.showFavoritesFolder` | `true` | Show the pinned **Favorite Sessions** folder (starred sessions); hidden while empty |
 | `terminalSessions.unreadBadges` | `true` | Keep a done / failed / asked-you verdict on a session row until you focus its terminal or dismiss it |
 | `terminalSessions.transcriptExpiryWarnDays` | `20` | Warn in the sidebar when Claude transcripts will be auto-deleted within this many days (`0` = only warn about the risky setting itself) |

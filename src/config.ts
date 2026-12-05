@@ -5,6 +5,9 @@ export type NativeNotifMode = 'auto' | 'always' | 'both' | 'never';
 export type SidebarSortMode = 'custom' | 'mru' | 'created' | 'alphabetical';
 export type SidebarFilterMode = 'all' | 'running' | 'stopped';
 export const FILTER_MODES: SidebarFilterMode[] = ['all', 'running', 'stopped'];
+/** Which workspaces the sidebar tree lists: every one in the shared index, or
+ *  only those open in this window. */
+export type SidebarWorkspaceScope = 'all' | 'current';
 export type ClaudeDetailsMode = 'auto' | 'always' | 'collapsed' | 'off';
 /** Agent state written into the native terminal tab's description. */
 export type TabStateTextMode = 'off' | 'on';
@@ -45,6 +48,7 @@ export interface Config {
   autoResumeClaude: boolean;
   sidebarSortMode: SidebarSortMode;
   sidebarFilterMode: SidebarFilterMode;
+  sidebarWorkspaceScope: SidebarWorkspaceScope;
   claudeSidebarDetails: ClaudeDetailsMode;
   contextWarnPct: number;
   showCompletedSubagents: boolean;
@@ -120,6 +124,7 @@ export function getConfig(): Config {
     autoResumeClaude: c.get('autoResumeClaude', false),
     sidebarSortMode: sortMode,
     sidebarFilterMode: filterMode,
+    sidebarWorkspaceScope: c.get<string>('sidebarWorkspaceScope', 'all') === 'current' ? 'current' : 'all',
     claudeSidebarDetails: ((): ClaudeDetailsMode => {
       const v = c.get<string>('claudeSidebarDetails', 'auto');
       return v === 'always' || v === 'off' || v === 'auto' || v === 'collapsed' ? v : 'auto';
@@ -254,6 +259,9 @@ export const COMMAND = {
   start: 'terminalSessions.start',
   pickSortMode: 'terminalSessions.pickSortMode',
   pickFilterMode: 'terminalSessions.pickFilterMode',
+  showOnlyThisWorkspace: 'terminalSessions.showOnlyThisWorkspace',
+  showAllWorkspaces: 'terminalSessions.showAllWorkspaces',
+  filterIncludeOtherWorkspaces: 'terminalSessions.filterIncludeOtherWorkspaces',
   findSession: 'terminalSessions.findSession',
   searchSessions: 'terminalSessions.searchSessions',
   filterSessions: 'terminalSessions.filterSessions',
