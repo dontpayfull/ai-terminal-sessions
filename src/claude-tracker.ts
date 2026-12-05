@@ -1326,19 +1326,24 @@ export class ClaudeTracker {
       for (const [tmux, evs] of byTmux) {
         const owner = this.map.get(tmux);
         if (!owner?.sessionId) continue;
-        // The tool calls still open at the offset: a background agent's
-        // Notification read live later goes to its owner, and that agent's
-        // next tool event ends the wait (subagentEndsWait). Idempotent with
-        // the replay below, which runs the same events through it again.
-        for (const { e } of evs) this.noteOpenTool(e, (e.ts || Math.floor(Date.now() / 1000)) * 1000);
+        // The tool calls open before the events handled below: a background
+        // agent's Notification (replayed, or read live later) goes to the
+        // agent whose call was open at that point, and that agent's next tool
+        // event ends the wait (subagentEndsWait).
+        const seed = (upTo: number): void => {
+          for (let i = 0; i < upTo; i++) {
+            const e = evs[i].e;
+            this.noteOpenTool(e, (e.ts || Math.floor(Date.now() / 1000)) * 1000);
+          }
+        };
         let last = evs.length - 1;
         while (last >= 0 && evs[last].e.agentId) last--;
-        if (last < 0) continue;
+        if (last < 0) { seed(evs.length); continue; }
         const w = evs[last].e;
         const waits = w.event === 'PermissionRequest'
           || (w.event === 'Notification' && !isIdleNudgeNotification(w.message, w.kind));
         // The conversation must still be this pane's: a resume elsewhere moved it.
-        if (!waits || w.sessionId !== owner.sessionId) continue;
+        if (!waits || w.sessionId !== owner.sessionId) { seed(evs.length); continue; }
         let from = last;
         while (from > 0) {
           const p = evs[from - 1].e;
@@ -1346,6 +1351,7 @@ export class ClaudeTracker {
             || p.event === 'Stop' || p.event === 'SessionEnd')) break;
           from--;
         }
+        seed(from);
         this.replaying = true;
         try {
           for (let i = from; i < evs.length; i++) this.handleLine(evs[i].line);

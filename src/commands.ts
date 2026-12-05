@@ -2477,7 +2477,7 @@ async function cmdStop(
   try {
     // Find the tab while its tmux client still runs: a restored tab whose name
     // does not say whose it is can then still be told by its process.
-    const dead = findTerminalForSession(name) ?? await findVerifiedTabForSession(name);
+    const dead = await findVerifiedTabForSession(name) ?? findTerminalForSession(name);
     await tmux.killSession(tmuxPath, name);
     if (dead) await disposeAndWait(dead, 500);
     index.setSessionStopped(parsed.hash, name, true);

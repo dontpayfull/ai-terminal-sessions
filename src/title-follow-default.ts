@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { followTitleIsExplicit, setFollowTitleDefault } from './config';
+import { setFollowTitleDefault } from './config';
 
 // Follow Conversation Title is on by default since 0.45.0. Someone who had the
 // extension before keeps their tabs as they were: the option stays off for
@@ -18,6 +18,13 @@ const SHOWING_MS = 60_000;
 const TURN_ON = 'Turn On';
 const KEEP_OFF = 'Keep Off';
 
+/** The user's own choice for the whole profile. A workspace value is that
+ *  workspace's: it wins in its windows (getConfig) but settles nothing for
+ *  the others. */
+function userChoice(): boolean | undefined {
+  return vscode.workspace.getConfiguration('terminalSessions').inspect<boolean>('followConversationTitle')?.globalValue;
+}
+
 /**
  * Decide, before anything reads the option, whether this user runs on the new
  * default. Synchronous on purpose: the title follower starts right after, and
@@ -28,7 +35,7 @@ export function settleFollowTitleDefault(ctx: vscode.ExtensionContext, hadSessio
   if (state === undefined) {
     // A value the user set (on or off) is their choice already; no sessions
     // yet means a new install, which takes the default.
-    state = followTitleIsExplicit() || !hadSessions ? 'done' : 'pending';
+    state = userChoice() !== undefined || !hadSessions ? 'done' : 'pending';
     void ctx.globalState.update(OFFER_KEY, state);
   }
   setFollowTitleDefault(state === 'pending' ? false : undefined);
@@ -39,7 +46,7 @@ export function settleFollowTitleDefault(ctx: vscode.ExtensionContext, hadSessio
 export async function maybeOfferFollowTitle(ctx: vscode.ExtensionContext): Promise<void> {
   if (ctx.globalState.get<string>(OFFER_KEY) !== 'pending') return;
   // Turned on or off from the menu or Settings meanwhile: that is the choice.
-  if (followTitleIsExplicit()) { await done(ctx); return; }
+  if (userChoice() !== undefined) { await done(ctx); return; }
   if (Date.now() - (ctx.globalState.get<number>(SHOWING_AT_KEY) ?? 0) < SHOWING_MS) return;
   await ctx.globalState.update(SHOWING_AT_KEY, Date.now());
   let choice: string | undefined;
@@ -56,7 +63,7 @@ export async function maybeOfferFollowTitle(ctx: vscode.ExtensionContext): Promi
     await ctx.globalState.update(SHOWING_AT_KEY, undefined);
   }
   if (choice === undefined) return;
-  if (followTitleIsExplicit()) { await done(ctx); return; }
+  if (userChoice() !== undefined) { await done(ctx); return; }
   await vscode.workspace.getConfiguration('terminalSessions')
     .update('followConversationTitle', choice === TURN_ON, vscode.ConfigurationTarget.Global);
   await done(ctx);

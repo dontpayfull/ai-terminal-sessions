@@ -271,3 +271,22 @@ test('late window opened between a workflow agent\'s tool call and its prompt: t
     tracker.dispose();
   }
 });
+
+test('late window: a prompt is given to the agent open at that point, not one that started after it', async () => {
+  const tmux = 'ts-5a7e0001-a';
+  const tracker = lateWindow(tmux, '00000000-0000-4000-8000-0000000000d9', h => [
+    h('UserPromptSubmit', 120_000),
+    wf(h, 'PreToolUse', 100_000, 'a8510770'),
+    h('Stop', 90_000),
+    h('Notification', 60_000, { message: 'Claude needs your permission' }),
+    wf(h, 'PreToolUse', 50_000, 'b2222222'),
+  ]);
+  tracker.start();
+  try {
+    await until(() => tracker.getSnapshot(tmux)?.lastAssistantMessage === 'One question first.');
+    await settle();
+    assert.equal(tracker.getSnapshot(tmux)?.state, 'waiting');
+  } finally {
+    tracker.dispose();
+  }
+});

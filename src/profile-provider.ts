@@ -306,9 +306,13 @@ export async function resolveTmuxNameForTerminalLive(
   index: SessionIndex,
   prefix: string,
 ): Promise<string | undefined> {
-  const byName = resolveSessionNameForTerminal(t, index, prefix);
-  if (byName) return byName;
-  return tmuxNameFromTerminalProcess(t);
+  // The tab's own process first: a name can fit another project's session
+  // (same title, same #<id>); the tmux client it runs cannot.
+  const direct = sessionNameForTerminal(t);
+  if (direct) return direct;
+  const byProcess = await tmuxNameFromTerminalProcess(t);
+  if (byProcess) return byProcess;
+  return resolveSessionNameForTerminal(t, index, prefix);
 }
 
 /** In front of a parked session's tab name. */
