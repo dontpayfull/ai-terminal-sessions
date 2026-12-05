@@ -6,7 +6,7 @@ import { WorkspaceTreeItem, GroupTreeItem, BranchClusterItem, SessionTreeItem, S
 import { NoteStore } from '../notes';
 import { shouldShowCleanupNotice, readClaudeCleanupDays, countExpiringTranscripts, ExpiryInfo } from '../notices';
 import { sessionNameForTerminal, resolveTmuxNameForTerminalLive, tmuxNameFromTerminalProcess } from '../profile-provider';
-import { windowFolderPaths } from '../workspace-id';
+import { windowFolderPaths, belongsToWindow } from '../workspace-id';
 import { scopeSessions, nameInScope, AttachedTabs, WorkspaceScope } from './workspace-scope';
 import { SessionInfo, KilledEntry } from '../types';
 import { ClaudeTracker } from '../claude-tracker';
@@ -781,9 +781,19 @@ class SessionsTreeProvider
         const pool = this.filterAllWorkspaces ? allSessions.filter(passState) : filtered;
         const matches = pool.filter(matchesFilter);
         const out: vscode.TreeItem[] = [new FilterHeaderItem(this.textFilterRaw!, matches.length)];
+        // Flat rows lose their workspace node, and every project has a "#1":
+        // name the project when a result is not this window's own one.
+        const folders = windowFolderPaths();
+        const ownOnly = folders.length > 0 && new Set(matches.map(s => s.workspaceHash)).size <= 1
+          && matches.every(s => belongsToWindow(s, folders));
+        const nameProjects = !ownOnly && matches.length > 0;
         for (const s of sortSessions(matches, cfg.sidebarSortMode)) {
           const item = this.makeSessionItem(s, cfg, false, false);
           item.id = `flt:${item.id}`;
+          if (nameProjects) {
+            const rest = typeof item.description === 'string' && item.description ? ` · ${item.description}` : '';
+            item.description = `${s.workspaceLabel}${rest}`;
+          }
           out.push(item);
         }
         if (!this.filterAllWorkspaces) {

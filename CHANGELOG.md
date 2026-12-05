@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the
 
 ### Added
 
-- **Show only this window's workspace in the sidebar** ([#7](https://github.com/dontpayfull/ai-terminal-sessions/issues/7)). The view's ⋯ menu has **Show Only This Workspace** / **Show All Workspaces** (setting `terminalSessions.sidebarWorkspaceScope`, `all` by default). With it on, each window lists only its own folders, plus any session of another project attached in one of its tabs, and the view badge counts only those. A workspace with no sessions yet offers a new session, Attach to Session... and the way back. A sidebar text filter says how many matches sit in other workspaces and can include them in that search only. Attach to Session... and Search & Resume Conversations still cover every project.
+- **Show only this window's workspace in the sidebar** ([#7](https://github.com/dontpayfull/ai-terminal-sessions/issues/7)). The view's ⋯ menu has **Show Only This Workspace** / **Show All Workspaces** (setting `terminalSessions.sidebarWorkspaceScope`, `all` by default). With it on, each window lists only its own folders, plus any session of another project attached in one of its tabs, and the view badge counts only those. A workspace with no sessions yet offers a new session, Attach to Session... and the way back. A sidebar text filter says how many matches sit in other workspaces and can include them in that search only; its results name their project when they are not all this window's own. Attach to Session... and Search & Resume Conversations still cover every project.
 
 ## [0.44.1] — 2026-11-23
 
