@@ -1,8 +1,8 @@
 {
   "name": "terminal-sessions",
   "displayName": "AI Terminal Sessions",
-  "description": "Persistent terminals for your AI coding agents in Cursor/VSCode via tmux — survive editor restart, workspace-scoped. Live AI-agent status in the sidebar for Claude Code, Codex, Antigravity, Grok, and OpenCode: working/tool/waiting state, context-window %, cost, last user/assistant messages. Browse, view, name, resume, and clean up every past conversation on your machine.",
-  "version": "0.45.0",
+  "description": "Persistent terminals for AI coding agents in VS Code and Cursor. Sessions run in tmux and survive editor restarts; the sidebar shows which agent is working, waiting or done: Claude Code, Codex, Antigravity, Grok, OpenCode.",
+  "version": "1.0.0",
   "publisher": "visul",
   "license": "MIT",
   "icon": "media/extension-icon.png",
@@ -13,7 +13,7 @@
   "bugs": {
     "url": "https://github.com/dontpayfull/ai-terminal-sessions/issues"
   },
-  "homepage": "https://github.com/dontpayfull/ai-terminal-sessions#readme",
+  "homepage": "https://www.dontpayfull.com/labs/terminal-sessions/",
   "engines": {
     "vscode": "^1.98.0"
   },
@@ -93,7 +93,7 @@
         "terminalSessions.enableCostTracker": {
           "type": "boolean",
           "default": false,
-          "description": "Reserved. Cost tracking was removed in v0.4.2 (API rate card was misleading for Max/Team plan users). Tokens usage is still available via Claude's own `claude /status` command."
+          "description": "Reserved, has no effect. The sidebar always shows each session's API-equivalent cost where the agent allows it (see the README)."
         },
         "terminalSessions.nativeNotifications": {
           "type": "string",
@@ -246,7 +246,7 @@
         "terminalSessions.autoResumeClaude": {
           "type": "boolean",
           "default": false,
-          "description": "After recreating sessions post-reboot, auto-run `claude --resume <id>` in the attached terminal. OFF by default because it can accidentally send text into a running Claude process. Safer: let the summary toast hint you the command and run it manually."
+          "description": "Reserved, has no effect. After a reboot, Recreate resumes each conversation it can find (see `terminalSessions.autoRestore`)."
         },
         "terminalSessions.contextWarnPct": {
           "type": "number",
@@ -416,12 +416,12 @@
         "terminalSessions.showActivityFolder": {
           "type": "boolean",
           "default": true,
-          "description": "Show the pinned \"Sessions Activity\" folder at the top of each workspace: a flat list of sessions ordered by recency (running first, then most recently stopped). Toggle also available in the view's ⋯ menu."
+          "description": "Show the pinned \"Recent Sessions\" folder at the top of each workspace: a flat list of sessions ordered by recency (running first, then most recently stopped). Toggle also available in the view's ⋯ menu."
         },
         "terminalSessions.showKilledFolder": {
           "type": "boolean",
           "default": true,
-          "description": "Show the pinned \"Sessions Killed\" folder: recently killed sessions kept in a graveyard so they can be restored (right-click → Restore Session). Hidden while empty. Toggle also available in the view's ⋯ menu."
+          "description": "Show the pinned \"Killed Sessions\" folder: recently killed sessions kept in a graveyard so they can be restored (right-click → Restore Session). Hidden while empty. Toggle also available in the view's ⋯ menu."
         },
         "terminalSessions.showSessionsFolder": {
           "type": "boolean",
@@ -502,7 +502,7 @@
           "type": "number",
           "default": 50,
           "minimum": 1,
-          "description": "Maximum sessions listed in the Sessions Activity folder."
+          "description": "Maximum sessions listed in the Recent Sessions folder."
         },
         "terminalSessions.killedLimit": {
           "type": "number",
@@ -2538,7 +2538,7 @@
     "watch": "tsc -w -p ./",
     "test": "rm -rf out-test && tsc -p tsconfig.test.json && node --require ./out-test/tests/helpers/setup.js --test 'out-test/tests/**/*.test.js'",
     "package": "npx @vscode/vsce package",
-    "install-extension": "code --install-extension terminal-sessions-0.1.0.vsix --force"
+    "install-extension": "code --install-extension terminal-sessions-$npm_package_version.vsix --force"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

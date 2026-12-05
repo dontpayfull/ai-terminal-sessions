@@ -2,7 +2,17 @@
 
 All notable changes to the Terminal Sessions extension.
 
-The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project uses semantic versioning once past 1.0.0.
+The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [semantic versioning](https://semver.org/).
+
+## [1.0.0] — 2026-12-06
+
+First stable release. Same features as 0.45.0, with a new README and product page.
+
+### Changed
+
+- **New README**, also the extension's page on the Marketplace and Open VSX: a quick start first, then one section per task (keep terminals running, see which agent needs you, find and resume conversations, organize sessions), with real screenshots. The commands and settings tables are folded, and the settings are grouped by topic.
+- **Shorter extension description** in the editor's extension list. The extension's homepage is now its page on [DontPayFull Labs](https://www.dontpayfull.com/labs/terminal-sessions/).
+- **Setting descriptions:** `enableCostTracker` and `autoResumeClaude` are marked as having no effect; the first no longer says cost tracking was removed (the sidebar shows it). The Recent Sessions and Killed Sessions folders are called by their names in the sidebar.
 
 ## [0.45.0] — 2026-12-05
 

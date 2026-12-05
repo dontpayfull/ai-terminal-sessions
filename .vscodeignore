@@ -16,3 +16,5 @@ tsconfig.json
 tests/**
 out-test/**
 tsconfig.test.json
+# README screenshots: the Marketplace loads them from GitHub, not the VSIX.
+media/screenshots/**
