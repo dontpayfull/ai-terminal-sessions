@@ -1307,8 +1307,11 @@ export class ClaudeTracker {
     const replayed = new Map<string, number>();
     for (const lp of LOG_PATHS) {
       const end = this.logOffsets.get(lp) ?? 0;
-      if (end <= 0) continue;
-      const raw = this.readTail(lp, CATCHUP_BYTES, end);
+      // Right after another window rotated the log, the turn that set the
+      // wait sits in <log>.1: read its tail first, then this log's.
+      const older = end < CATCHUP_BYTES ? this.readTail(`${lp}.1`, CATCHUP_BYTES - end) : '';
+      const current = end > 0 ? this.readTail(lp, CATCHUP_BYTES, end) : '';
+      const raw = older && current ? `${older}${older.endsWith('\n') ? '' : '\n'}${current}` : older || current;
       if (!raw) continue;
       const byTmux = new Map<string, { line: string; e: ClaudeEvent }[]>();
       for (const line of raw.split('\n')) {
@@ -1323,6 +1326,11 @@ export class ClaudeTracker {
       for (const [tmux, evs] of byTmux) {
         const owner = this.map.get(tmux);
         if (!owner?.sessionId) continue;
+        // The tool calls still open at the offset: a background agent's
+        // Notification read live later goes to its owner, and that agent's
+        // next tool event ends the wait (subagentEndsWait). Idempotent with
+        // the replay below, which runs the same events through it again.
+        for (const { e } of evs) this.noteOpenTool(e, (e.ts || Math.floor(Date.now() / 1000)) * 1000);
         let last = evs.length - 1;
         while (last >= 0 && evs[last].e.agentId) last--;
         if (last < 0) continue;
@@ -1356,11 +1364,11 @@ export class ClaudeTracker {
   private async dropDeadWaits(replayed: Map<string, number>): Promise<void> {
     const cfg = getConfig();
     const tmuxPath = await detectTmuxPath(cfg.tmuxPath);
-    let live = new Set<string>();
-    if (tmuxPath) {
-      try { live = new Set((await listSessions(tmuxPath, cfg.sessionPrefix)).map(r => r.name)); }
-      catch { return; }
-    }
+    // No tmux found is not proof the panes are gone: keep the waits.
+    if (!tmuxPath) return;
+    let live: Set<string>;
+    try { live = new Set((await listSessions(tmuxPath, cfg.sessionPrefix)).map(r => r.name)); }
+    catch { return; }
     let changed = false;
     for (const [tmux, at] of replayed) {
       if (live.has(tmux)) continue;

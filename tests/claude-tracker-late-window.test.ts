@@ -59,7 +59,8 @@ const iso = (ms: number): string => new Date(now - ms).toISOString();
 const sec = (ms: number): number => Math.floor((now - ms) / 1000);
 
 /** The state another window left behind: the whole log read, the map saved. */
-function lateWindow(tmux: string, session: string, events: (h: Hook) => string[], alive = true) {
+function lateWindow(tmux: string, session: string, events: (h: Hook) => string[], alive = true,
+  opts: { readUpTo?: number; rotated?: boolean } = {}) {
   clearTmuxPathCache();
   fs.writeFileSync(LIVE, alive ? `${tmux}|0|0|1\n` : '');
   fs.rmSync(ROOT, { recursive: true, force: true });
@@ -82,9 +83,20 @@ function lateWindow(tmux: string, session: string, events: (h: Hook) => string[]
     agent: 'claude', event, ts: sec(ms), sessionId: session, tmuxSession: tmux, cwd: '/tmp',
     transcriptPath: transcript, toolName: '', toolInput: '', message: '', ...extra,
   });
-  const body = events(h).join('\n') + '\n';
-  fs.writeFileSync(LOG, body);
-  fs.writeFileSync(OFFSET, String(Buffer.byteLength(body)));
+  const lines = events(h);
+  const body = lines.join('\n') + '\n';
+  if (opts.rotated) {
+    // Another window rotated the log: the events sit in <log>.1, the new log
+    // is empty and the shared offset is back at 0.
+    fs.writeFileSync(`${LOG}.1`, body);
+    fs.writeFileSync(LOG, '');
+    fs.writeFileSync(OFFSET, '0');
+  } else {
+    fs.writeFileSync(LOG, body);
+    // readUpTo: the other windows have read only the first N events so far.
+    const read = opts.readUpTo === undefined ? body : lines.slice(0, opts.readUpTo).join('\n') + '\n';
+    fs.writeFileSync(OFFSET, String(Buffer.byteLength(read)));
+  }
   fs.writeFileSync(MAP, JSON.stringify({
     [tmux]: { sessionId: session, agent: 'claude', cwd: '/tmp', transcriptPath: transcript, timestamp: (now - 100_000) },
   }));
@@ -216,6 +228,45 @@ test('a wait replayed for a pane that no longer exists is dropped', async () => 
     await settle();
     assert.notEqual(tracker.getSnapshot(tmux)?.state, 'waiting');
     assert.equal(tracker.attentionCounts().waiting, 0);
+  } finally {
+    tracker.dispose();
+  }
+});
+
+test('a wait still shows in the window opened after another one rotated the log', async () => {
+  const tmux = 'ts-5a7e0001-8';
+  const tracker = lateWindow(tmux, '00000000-0000-4000-8000-0000000000d7', h => [
+    h('UserPromptSubmit', 120_000),
+    h('PreToolUse', 112_000, { toolName: 'AskUserQuestion' }),
+    h('Notification', 100_000, { message: 'Claude needs your permission' }),
+  ], true, { rotated: true });
+  tracker.start();
+  try {
+    await until(() => tracker.getSnapshot(tmux)?.lastAssistantMessage === 'One question first.');
+    await settle();
+    assert.equal(tracker.getSnapshot(tmux)?.state, 'waiting');
+  } finally {
+    tracker.dispose();
+  }
+});
+
+test('late window opened between a workflow agent\'s tool call and its prompt: the agent still ends the wait', async () => {
+  const tmux = 'ts-5a7e0001-9';
+  const tracker = lateWindow(tmux, '00000000-0000-4000-8000-0000000000d8', h => [
+    h('UserPromptSubmit', 120_000),
+    h('PreToolUse', 115_000, { toolName: 'Workflow' }),
+    h('PostToolUse', 114_000, { toolName: 'Workflow' }),
+    h('Stop', 110_000),
+    wf(h, 'PreToolUse', 60_000, 'a8510770'),
+    // The other windows have read up to here; this one reads the rest live.
+    h('Notification', 57_000, { message: 'Claude needs your permission' }),
+    wf(h, 'PostToolUse', 50_000, 'a8510770'),
+  ], true, { readUpTo: 5 });
+  tracker.start();
+  try {
+    await until(() => tracker.getSnapshot(tmux)?.lastAssistantMessage === 'One question first.');
+    await settle();
+    assert.notEqual(tracker.getSnapshot(tmux)?.state, 'waiting');
   } finally {
     tracker.dispose();
   }
