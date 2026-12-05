@@ -8,8 +8,10 @@ import { followTitleIsExplicit, setFollowTitleDefault } from './config';
 
 /** 'pending': an earlier user who has not chosen yet. 'done': nothing to ask. */
 const OFFER_KEY = 'followTitle.defaultOnOffer';
-/** When a window last showed the message: windows starting in the same
- *  minute do not stack the same question. */
+/** Set while a window shows the message: windows starting at the same time
+ *  do not stack the same question. Cleared once it is answered or closed, so
+ *  the next start asks again; a window that died with it open blocks others
+ *  for a minute at most. */
 const SHOWING_AT_KEY = 'followTitle.defaultOnOfferShowingAt';
 const SHOWING_MS = 60_000;
 
@@ -40,14 +42,19 @@ export async function maybeOfferFollowTitle(ctx: vscode.ExtensionContext): Promi
   if (followTitleIsExplicit()) { await done(ctx); return; }
   if (Date.now() - (ctx.globalState.get<number>(SHOWING_AT_KEY) ?? 0) < SHOWING_MS) return;
   await ctx.globalState.update(SHOWING_AT_KEY, Date.now());
-  const choice = await vscode.window.showInformationMessage(
-    'Show the conversation title on session tabs? With Follow Conversation Title, each '
-    + 'session\'s terminal tab and sidebar row show the title of the conversation running '
-    + 'in it (Claude, Codex, Grok, Antigravity, OpenCode) instead of the project name and '
-    + '#number. Sessions you named keep their name. It is on for new installs; yours '
-    + 'stays off until you choose. You can change it later in the Sessions view\'s ⋯ menu.',
-    TURN_ON, KEEP_OFF,
-  );
+  let choice: string | undefined;
+  try {
+    choice = await vscode.window.showInformationMessage(
+      'Show the conversation title on session tabs? With Follow Conversation Title, each '
+      + 'session\'s terminal tab and sidebar row show the title of the conversation running '
+      + 'in it (Claude, Codex, Grok, Antigravity, OpenCode) instead of the project name and '
+      + '#number. Sessions you named keep their name. It is on for new installs; yours '
+      + 'stays off until you choose. You can change it later in the Sessions view\'s ⋯ menu.',
+      TURN_ON, KEEP_OFF,
+    );
+  } finally {
+    await ctx.globalState.update(SHOWING_AT_KEY, undefined);
+  }
   if (choice === undefined) return;
   if (followTitleIsExplicit()) { await done(ctx); return; }
   await vscode.workspace.getConfiguration('terminalSessions')

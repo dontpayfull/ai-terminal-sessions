@@ -53,8 +53,7 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   const index = new SessionIndex();
   // Follow Conversation Title is on by default for new installs; an earlier
   // user keeps it off until they choose. Settled before anything reads it.
-  settleFollowTitleDefault(ctx, Object.values(index.getAllWorkspaces())
-    .some(ws => Object.keys(ws.sessions ?? {}).length > 0));
+  settleFollowTitleDefault(ctx, Object.keys(index.getAllWorkspaces()).length > 0);
   // Before anything that can remove a session: removeSession() drops the note too.
   const notes = initNoteStore();
   ctx.subscriptions.push(notes);
