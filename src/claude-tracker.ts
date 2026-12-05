@@ -273,6 +273,8 @@ const NOTIFY_STALE_MS = 60_000;
 const LOG_ROTATE_CAP = 16 * 1024 * 1024;
 // How much of each log's tail backfill scans to recover recent session ids/cwds.
 const BACKFILL_TAIL_BYTES = 8 * 1024 * 1024;
+// How far before the shared read offset catchUpWaits looks for a pending wait.
+const CATCHUP_BYTES = 2 * 1024 * 1024;
 // Sessions with no activity for this long are treated as 'idle' regardless of
 // their last observed tool-use state (handles crashes / missed Stop events).
 const STALE_TOOL_MS = 30 * 60 * 1000;
@@ -325,6 +327,9 @@ export class ClaudeTracker {
   private lastWaitingNotifyPerSession = new Map<string, number>();
   private logOffsets = new Map<string, number>();   // logPath → byte offset
   private logInodes = new Map<string, number>();    // logPath → inode last read
+  /** True while catchUpWaits replays events another window already handled:
+   *  state only, no map or index writes, no alerts. */
+  private replaying = false;
   private flagCapTried = new Set<string>();          // tmuxSession we've read launch flags for
   private grokTimer?: ReturnType<typeof setInterval>;
   private grokPolling = false;   // re-entrancy guard: a slow poll must not stack
@@ -391,6 +396,7 @@ export class ClaudeTracker {
     this.loadMap();
     this.loadOffsets();
     this.backfillIndexFromLog();
+    this.catchUpWaits();
     this.processNewEvents();
     this.rotateLogsIfHuge();
     this.watch();
@@ -1255,12 +1261,14 @@ export class ClaudeTracker {
 
   /** Read at most `maxBytes` from the end of a log, dropping the partial first
    *  line so the caller always gets whole JSON lines. Keeps activation off the
-   *  path of reading an unbounded append-only log in full. */
-  private readTail(logPath: string, maxBytes: number): string {
+   *  path of reading an unbounded append-only log in full. `end` (default: the
+   *  file's size) reads the tail of the log as it stood at that byte. */
+  private readTail(logPath: string, maxBytes: number, end?: number): string {
     try {
       const st = fs.statSync(logPath);
-      const start = Math.max(0, st.size - maxBytes);
-      const len = st.size - start;
+      const stop = Math.min(st.size, end ?? st.size);
+      const start = Math.max(0, stop - maxBytes);
+      const len = stop - start;
       if (len <= 0) return '';
       const fd = fs.openSync(logPath, 'r');
       const buf = Buffer.alloc(len);
@@ -1273,6 +1281,97 @@ export class ClaudeTracker {
       }
       return text;
     } catch { return ''; }
+  }
+
+  /**
+   * Every window reads the same logs from one shared offset, so a window opened
+   * (or reloaded) while an agent waits on a prompt starts past the event that
+   * set "waiting", and the row read working or done. For each pane whose last
+   * lead event before that offset is a wait, replay that turn from its prompt
+   * on (subagent events included: one can end the wait). Read-only: the window
+   * that saw the events live already wrote the map and the index and alerted.
+   */
+  private catchUpWaits(): void {
+    try {
+      this.catchUpWaitsIn();
+    } catch (e) {
+      // Never cost the window its live tracking: the tail and watch run next.
+      this.replaying = false;
+      console.error('[terminal-sessions] catchUpWaits:', e);
+    }
+  }
+
+  private catchUpWaitsIn(): void {
+    const replayed = new Map<string, number>();
+    for (const lp of LOG_PATHS) {
+      const end = this.logOffsets.get(lp) ?? 0;
+      if (end <= 0) continue;
+      const raw = this.readTail(lp, CATCHUP_BYTES, end);
+      if (!raw) continue;
+      const byTmux = new Map<string, { line: string; e: ClaudeEvent }[]>();
+      for (const line of raw.split('\n')) {
+        if (!line) continue;
+        let e: ClaudeEvent;
+        try { e = JSON.parse(line); } catch { continue; }
+        if (!e.tmuxSession || !e.event || e.event === 'statusline') continue;
+        const list = byTmux.get(e.tmuxSession) ?? [];
+        list.push({ line, e });
+        byTmux.set(e.tmuxSession, list);
+      }
+      for (const [tmux, evs] of byTmux) {
+        const owner = this.map.get(tmux);
+        if (!owner?.sessionId) continue;
+        let last = evs.length - 1;
+        while (last >= 0 && evs[last].e.agentId) last--;
+        if (last < 0) continue;
+        const w = evs[last].e;
+        const waits = w.event === 'PermissionRequest'
+          || (w.event === 'Notification' && !isIdleNudgeNotification(w.message, w.kind));
+        // The conversation must still be this pane's: a resume elsewhere moved it.
+        if (!waits || w.sessionId !== owner.sessionId) continue;
+        let from = last;
+        while (from > 0) {
+          const p = evs[from - 1].e;
+          if (!p.agentId && (p.event === 'UserPromptSubmit' || p.event === 'SessionStart'
+            || p.event === 'Stop' || p.event === 'SessionEnd')) break;
+          from--;
+        }
+        this.replaying = true;
+        try {
+          for (let i = from; i < evs.length; i++) this.handleLine(evs[i].line);
+        } finally {
+          this.replaying = false;
+        }
+        const since = this.snapshots.get(tmux)?.waitingSince;
+        if (since) replayed.set(tmux, since.getTime());
+      }
+    }
+    if (replayed.size > 0) void this.dropDeadWaits(replayed);
+  }
+
+  /** A wait replayed for a pane that no longer exists (a reboot ended tmux,
+   *  the map outlived it) would count in the badge forever: put it back. */
+  private async dropDeadWaits(replayed: Map<string, number>): Promise<void> {
+    const cfg = getConfig();
+    const tmuxPath = await detectTmuxPath(cfg.tmuxPath);
+    let live = new Set<string>();
+    if (tmuxPath) {
+      try { live = new Set((await listSessions(tmuxPath, cfg.sessionPrefix)).map(r => r.name)); }
+      catch { return; }
+    }
+    let changed = false;
+    for (const [tmux, at] of replayed) {
+      if (live.has(tmux)) continue;
+      const snap = this.snapshots.get(tmux);
+      // A live event since then already set the row's state.
+      if (!snap || snap.state !== 'waiting' || snap.waitingSince?.getTime() !== at) continue;
+      snap.state = 'none';
+      snap.waitingSince = undefined;
+      snap.waitingFor = undefined;
+      snap.stateBeforeWait = undefined;
+      changed = true;
+    }
+    if (changed) this._onChange.fire();
   }
 
   /** Cap the append-only event logs: once one passes LOG_ROTATE_CAP, move it to
@@ -1557,7 +1656,14 @@ export class ClaudeTracker {
     // Always update sessionId + transcript if we have one
     if (e.sessionId) {
       snap.sessionId = e.sessionId;
-      if (e.transcriptPath || e.cwd) {
+      if (this.replaying) {
+        // Already recorded by the window that saw it live (catchUpWaits).
+        if (e.transcriptPath || e.cwd) {
+          const tp = provider.resolveTranscriptPath(e.sessionId, e.cwd, e.transcriptPath)
+            || e.transcriptPath || '';
+          if (tp) this.transcript.start(e.sessionId, tp, provider);
+        }
+      } else if (e.transcriptPath || e.cwd) {
         const tp = provider.resolveTranscriptPath(e.sessionId, e.cwd, e.transcriptPath)
           || e.transcriptPath || '';
         // A sessionId can only be "live" in one tmux session at a time. If the
@@ -1756,7 +1862,7 @@ export class ClaudeTracker {
     // Opportunistically capture the launch flags of the live agent process (the
     // hook just fired from inside it, so it's running now). Self-dedupes per tmux
     // session via flagCapTried; fire-and-forget so we never block event handling.
-    if (e.sessionId) void this.captureLaunchFlags(e.tmuxSession, agent);
+    if (e.sessionId && !this.replaying) void this.captureLaunchFlags(e.tmuxSession, agent);
 
     this.snapshots.set(e.tmuxSession, snap);
     return true;
@@ -2017,6 +2123,8 @@ export class ClaudeTracker {
   }
 
   private triggerWaitingNotify(e: ClaudeEvent, tsMs: number, provider: AgentProvider): void {
+    // Another window alerted when it happened.
+    if (this.replaying) return;
     const cfg = getConfig();
     if (!cfg.notifyOnClaudeWaiting) return;
     if (this.isSessionMuted(e.tmuxSession)) return;

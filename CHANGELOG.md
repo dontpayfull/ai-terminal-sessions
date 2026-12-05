@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the
 
 - **Attach to Session... can be searched by project.** Typing a project name or path in the picker now finds its sessions; before, only the session row text matched, and every project has a `#1`.
 - **Attach and Kill no longer pick another project's tab.** A tab restored by a window reload was found by its `#<id>` alone, so attaching to one project's `#1` could focus another project's `#1` tab, and killing it could close that tab. A tab now counts only when its label fits the session, or when no other session claims it.
+- **"Waiting input" shows in windows opened or reloaded while an agent waits.** Every window reads the event log from one shared position, so a new window started past the event that set the wait and showed the row as done. On start, the extension now replays the current turn of panes whose last event is a question or a permission prompt, without writing anything, alerting or moving the shared position; a pane that no longer exists in tmux is not shown waiting.
 
 ## [0.44.1] — 2026-11-23
 
