@@ -8,13 +8,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the
 
 ### Added
 
-- **Show only this window's workspace in the sidebar** ([#7](https://github.com/dontpayfull/ai-terminal-sessions/issues/7)). The view's ⋯ menu has **Show Only This Workspace** / **Show All Workspaces** (setting `terminalSessions.sidebarWorkspaceScope`, `all` by default). With it on, each window lists only its own folders, plus any session of another project attached in one of its tabs, and the view badge counts only those. A workspace with no sessions yet offers a new session, Attach to Session... and the way back. A sidebar text filter says how many matches sit in other workspaces and can include them in that search only; its results name their project when they are not all this window's own. Attach to Session... and Search & Resume Conversations still cover every project.
+- **Show only this window's workspace in the sidebar** ([#7](https://github.com/dontpayfull/ai-terminal-sessions/issues/7)). The view's ⋯ menu has **Show Only This Workspace** / **Show All Workspaces** (setting `terminalSessions.sidebarWorkspaceScope`, `all` by default). With it on, each window lists only its own folders, plus any session of another project attached in one of its tabs, and the view badge counts only those. A workspace with no sessions yet offers a new session, Attach to Session... and the way back. A sidebar text filter says how many matches sit in other workspaces and can include them in that search only. Attach to Session... and Search & Resume Conversations still cover every project.
+- **Sidebar filter results name their project** when they come from more than one project or from outside this window, in either scope: the results are flat rows, and every project has a `#1`.
 
 ### Fixed
 
 - **Attach to Session... can be searched by project.** Typing a project name or path in the picker now finds its sessions; before, only the session row text matched, and every project has a `#1`.
 - **Attach and Kill no longer pick another project's tab.** A tab restored by a window reload was found by its `#<id>` alone, so attaching to one project's `#1` could focus another project's `#1` tab, and killing it could close that tab. A tab now counts only when its label fits the session, or when no other session claims it.
 - **"Waiting input" shows in windows opened or reloaded while an agent waits.** Every window reads the event log from one shared position, so a new window started past the event that set the wait and showed the row as done. On start, the extension now replays the current turn of panes whose last event is a question or a permission prompt, without writing anything, alerting or moving the shared position; a pane that no longer exists in tmux is not shown waiting.
+- **Killed session rows show the conversation title**, like live rows: the title kept when the session was killed, else the conversation's title from the search index. Named sessions keep their name, which also stays in the tooltip.
+- **A background or workflow agent's permission prompt no longer keeps the lead's row waiting.** Claude Code sends that prompt without saying which agent asked, after the lead has stopped; the row stayed waiting until the whole workflow ended. The prompt now goes to the agent with the newest open tool call, and that agent's next tool event ends the wait.
 
 ## [0.44.1] — 2026-11-23
 

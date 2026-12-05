@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { SessionIndex, enrichSessions, groupByWorkspace } from '../session-manager';
 import * as tmux from '../tmux';
-import { getConfig, setSortMode, VIEW_ID, SidebarSortMode, STOPPED_URI_SCHEME, BRANCH_URI_SCHEME, DETAIL_URI_SCHEME } from '../config';
+import { getConfig, setSortMode, VIEW_ID, COMMAND, SidebarSortMode, STOPPED_URI_SCHEME, BRANCH_URI_SCHEME, DETAIL_URI_SCHEME } from '../config';
 import { WorkspaceTreeItem, GroupTreeItem, BranchClusterItem, SessionTreeItem, SubagentTreeItem, SubagentsFolderItem, FavoritesFolderItem, OpenFolderItem, ActiveFolderItem, BackgroundFolderItem, ActivityFolderItem, KilledFolderItem, KilledSessionItem, CleanupNoticeItem, FilterHeaderItem, NotesFolderItem, NoteTreeItem, NoteRow, SessionsFolderItem, buildClaudeDetails, DETAIL_URI, DETAIL_COLOR } from './items';
 import { NoteStore } from '../notes';
 import { shouldShowCleanupNotice, readClaudeCleanupDays, countExpiringTranscripts, ExpiryInfo } from '../notices';
@@ -805,7 +805,7 @@ class SessionsTreeProvider
             item.description = 'click to include';
             item.tooltip = 'Include the other workspaces in this search only. The sidebar still shows only this workspace.';
             item.iconPath = new vscode.ThemeIcon('search-expand-results');
-            item.command = { command: 'terminalSessions.filterIncludeOtherWorkspaces', title: 'Include Other Workspaces' };
+            item.command = { command: COMMAND.filterIncludeOtherWorkspaces, title: 'Include Other Workspaces' };
             out.push(item);
           }
         }

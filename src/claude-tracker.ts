@@ -278,6 +278,8 @@ const CATCHUP_BYTES = 2 * 1024 * 1024;
 // Sessions with no activity for this long are treated as 'idle' regardless of
 // their last observed tool-use state (handles crashes / missed Stop events).
 const STALE_TOOL_MS = 30 * 60 * 1000;
+// An open tool call older than this is a lost PostToolUse, not a prompt's owner.
+const OPEN_TOOL_MAX_MS = 60 * 60 * 1000;
 /** A reported `working` with no ping for this long is an agent that died
  *  mid-turn (no ping says idle then). Longer than agy's own 10-minute
  *  stream timeout plus its retry. */
@@ -1564,7 +1566,7 @@ export class ClaudeTracker {
     const key = e.agentId ?? '';
     if (e.event === 'PreToolUse') {
       if (!open) { open = new Map(); this.openTools.set(e.tmuxSession, open); }
-      for (const [k, at] of open) if (tsMs - at > 60 * 60 * 1000) open.delete(k);
+      for (const [k, at] of open) if (tsMs - at > OPEN_TOOL_MAX_MS) open.delete(k);
       open.set(key, tsMs);
     } else if (e.event === 'PostToolUse' || (e.event === 'Stop' && !e.agentId)) {
       open?.delete(key);

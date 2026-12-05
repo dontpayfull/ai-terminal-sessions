@@ -171,10 +171,18 @@ export function findTerminalForSession(name: string): vscode.Terminal | undefine
 function tabLabelFits(t: vscode.Terminal, name: string, index: SessionIndex, prefix: string): boolean {
   const parsed = parseSessionName(name, prefix);
   if (!parsed) return false;
-  const labelPart = (t.name || '').replace(/^⏸\s*/, '').replace(/#\d+\s*$/, '').trim();
+  const labelPart = tabLabelPart(t);
   if (!labelPart) return false;
   const label = index.getSessionMeta(parsed.hash, name)?.label?.trim();
   return label ? label === labelPart : index.getWorkspace(parsed.hash)?.label === labelPart;
+}
+
+/** A tab's name without the parked mark (the extension's, not part of the
+ *  label) and its `#<id>`. */
+function tabLabelPart(t: vscode.Terminal): string {
+  const name = t.name || '';
+  const unparked = name.startsWith(PARKED_PREFIX.trim()) ? name.slice(PARKED_PREFIX.trim().length) : name;
+  return unparked.trim().replace(/#\d+\s*$/, '').trim();
 }
 
 /** The index findTerminalForSession uses to tell same-`#<id>` tabs of
@@ -202,8 +210,7 @@ export function resolveSessionNameForTerminal(
   const m = /#(\d+)\s*$/.exec(t.name || '');
   if (!m) return undefined;
   const tabId = parseInt(m[1], 10);
-  // A parked tab's ⏸ is the extension's mark, not part of the label.
-  const labelPart = (t.name || '').replace(/^\u23f8\s*/, '').replace(/#\d+\s*$/, '').trim();
+  const labelPart = tabLabelPart(t);
 
   const matches: string[] = [];
   for (const ws of Object.values(index.getAllWorkspaces())) {
