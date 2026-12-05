@@ -25,6 +25,7 @@ function displayName(label: string | undefined, folder: string, tabId: number): 
 }
 
 export function registerPersistentProfile(index: SessionIndex): vscode.Disposable {
+  setTerminalLookupIndex(index);
   return vscode.window.registerTerminalProfileProvider(PROFILE_ID, {
     async provideTerminalProfile() {
       const cfg = getConfig();
@@ -130,6 +131,10 @@ export function sessionNameForTerminal(t: vscode.Terminal): string | undefined {
  *     restored across window reloads where creationOptions are trimmed)
  * Within each stage, prefer a live terminal over an exited one so we
  * never reattach to a "process exited" ghost when a working tab exists.
+ *
+ * Tab ids repeat across workspaces (every project has a `#1`), so stage 2
+ * never takes a tab known to be another session's: one whose shellArgs name
+ * it, or whose name the index maps to it (resolveSessionNameForTerminal).
  */
 export function findTerminalForSession(name: string): vscode.Terminal | undefined {
   const byArgs: vscode.Terminal[] = [];
@@ -145,9 +150,38 @@ export function findTerminalForSession(name: string): vscode.Terminal | undefine
   const suffix = '#' + m[1];
   const byName: vscode.Terminal[] = [];
   for (const t of vscode.window.terminals) {
-    if (t.name && t.name.endsWith(suffix)) byName.push(t);
+    if (!t.name || !t.name.endsWith(suffix)) continue;
+    if (sessionNameForTerminal(t) !== undefined) continue;
+    if (lookupIndex) {
+      const prefix = getConfig().sessionPrefix;
+      // Two projects can share a folder name: a tab whose label fits this
+      // session is a candidate even when the label fits another one too.
+      if (!tabLabelFits(t, name, lookupIndex, prefix)) {
+        const owner = resolveSessionNameForTerminal(t, lookupIndex, prefix);
+        if (owner !== undefined && owner !== name) continue;
+      }
+    }
+    byName.push(t);
   }
   return byName.find(t => !t.exitStatus) ?? byName[0];
+}
+
+/** The tab's label part (its name without the parked mark and `#<id>`) is
+ *  what displayName gives `name`: its custom label, else its workspace's. */
+function tabLabelFits(t: vscode.Terminal, name: string, index: SessionIndex, prefix: string): boolean {
+  const parsed = parseSessionName(name, prefix);
+  if (!parsed) return false;
+  const labelPart = (t.name || '').replace(/^⏸\s*/, '').replace(/#\d+\s*$/, '').trim();
+  if (!labelPart) return false;
+  const label = index.getSessionMeta(parsed.hash, name)?.label?.trim();
+  return label ? label === labelPart : index.getWorkspace(parsed.hash)?.label === labelPart;
+}
+
+/** The index findTerminalForSession uses to tell same-`#<id>` tabs of
+ *  different workspaces apart. Set at activation. */
+let lookupIndex: SessionIndex | undefined;
+export function setTerminalLookupIndex(index: SessionIndex | undefined): void {
+  lookupIndex = index;
 }
 
 /**
