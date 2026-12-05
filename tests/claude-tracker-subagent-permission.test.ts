@@ -119,3 +119,51 @@ test('the lead own permission prompt still waits while a workflow agent works', 
     tracker.dispose();
   }
 });
+
+test('another agent ending does not forget which agent the prompt is waiting on', async () => {
+  const tmux = 'ts-9c396db3-963';
+  const session = '00000000-0000-4000-8000-0000000000c3';
+  const tp = path.join(os.homedir(), `${session}.jsonl`);
+  const h = hooks(tmux, session, tp);
+  const wf = (event: string, ms: number, id: string) => h(event, ms, { toolName: 'Bash', agentId: id, agentType: 'workflow-subagent' });
+  const { tracker } = run(tmux, session, [
+    h('UserPromptSubmit', 120_000),
+    h('Stop', 110_000),
+    wf('PreToolUse', 60_000, 'a8510770'),
+    wf('SessionEnd', 59_000, 'b1111111'),
+    h('Notification', 57_000, { message: 'Claude needs your permission' }),
+    wf('PostToolUse', 50_000, 'a8510770'),
+  ]);
+  tracker.start();
+  try {
+    await until(() => tracker.getSnapshot(tmux)?.lastAssistantMessage === 'Workflow started.');
+    assert.notEqual(tracker.getSnapshot(tmux)?.state, 'waiting');
+  } finally {
+    tracker.dispose();
+  }
+});
+
+// Known limit: the prompt names no agent, so it goes to the newest open tool
+// call. A lead call newer than the blocked agent's keeps the row waiting until
+// the lead goes on: the safe side (a prompt is never hidden while it is open).
+test('known limit: a lead tool newer than the blocked agent keeps the row waiting', async () => {
+  const tmux = 'ts-9c396db3-964';
+  const session = '00000000-0000-4000-8000-0000000000c4';
+  const tp = path.join(os.homedir(), `${session}.jsonl`);
+  const h = hooks(tmux, session, tp);
+  const wf = (event: string, ms: number, id: string) => h(event, ms, { toolName: 'Bash', agentId: id, agentType: 'workflow-subagent' });
+  const { tracker } = run(tmux, session, [
+    h('UserPromptSubmit', 120_000),
+    wf('PreToolUse', 70_000, 'a8510770'),
+    h('PreToolUse', 65_000, { toolName: 'Read' }),
+    h('Notification', 60_000, { message: 'Claude needs your permission' }),
+    wf('PostToolUse', 50_000, 'a8510770'),
+  ]);
+  tracker.start();
+  try {
+    await until(() => tracker.getSnapshot(tmux)?.lastAssistantMessage === 'Workflow started.');
+    assert.equal(tracker.getSnapshot(tmux)?.state, 'waiting');
+  } finally {
+    tracker.dispose();
+  }
+});

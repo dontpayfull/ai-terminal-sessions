@@ -1567,11 +1567,14 @@ export class ClaudeTracker {
    *  hour. */
   private noteOpenTool(e: ClaudeEvent, tsMs: number): void {
     let open = this.openTools.get(e.tmuxSession);
+    const key = e.agentId ?? '';
     if (e.event === 'SessionStart' || e.event === 'SessionEnd') {
-      this.openTools.delete(e.tmuxSession);
+      // The lead (re)starting resets the pane; an agent's own start or end
+      // closes only its calls.
+      if (e.agentId) open?.delete(key);
+      else this.openTools.delete(e.tmuxSession);
       return;
     }
-    const key = e.agentId ?? '';
     if (e.event === 'PreToolUse') {
       if (!open) { open = new Map(); this.openTools.set(e.tmuxSession, open); }
       for (const [k, at] of open) if (tsMs - at > OPEN_TOOL_MAX_MS) open.delete(k);
@@ -1600,7 +1603,10 @@ export class ClaudeTracker {
     if (!snap || snap.state !== 'waiting' || !snap.waitingFor || snap.waitingFor !== e.agentId) return false;
     if (e.event !== 'PreToolUse' && e.event !== 'PostToolUse') return false;
     if (tsMs < (snap.waitingSince?.getTime() ?? 0)) return false;
-    snap.state = snap.stateBeforeWait && snap.stateBeforeWait !== 'waiting' ? snap.stateBeforeWait : 'idle';
+    // 'none' is a row nothing had been seen for yet (a replayed turn): an
+    // agent going on means the lead sits idle.
+    const before = snap.stateBeforeWait;
+    snap.state = before && before !== 'waiting' && before !== 'none' ? before : 'idle';
     snap.waitingSince = undefined;
     snap.waitingFor = undefined;
     snap.stateBeforeWait = undefined;

@@ -19,6 +19,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the
 - **Killed session rows show the conversation title**, like live rows: the title kept when the session was killed, else the conversation's title from the search index. Named sessions keep their name, which also stays in the tooltip.
 - **A background or workflow agent's permission prompt no longer keeps the lead's row waiting.** Claude Code sends that prompt without saying which agent asked, after the lead has stopped; the row stayed waiting until the whole workflow ended. The prompt now goes to the agent with the newest open tool call, and that agent's next tool event ends the wait.
 
+### Known limits
+
+- Claude Code's permission prompt does not say which agent asked. It is given to the agent with the newest open tool call; when two agents have calls open at that moment, the wrong one can be picked. If that is the lead, the row keeps waiting until the lead goes on; if it is another agent, that agent's next tool call clears the row while the prompt may still be open.
+
 ## [0.44.1] — 2026-11-23
 
 ### Fixed
