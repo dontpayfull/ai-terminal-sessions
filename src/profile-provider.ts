@@ -386,6 +386,22 @@ export async function openTerminalForSession(
       } else {
         // The placeholder is gone (killed, reboot): the flag is stale.
         index.setSessionParked(parsed0.hash, name, false);
+        // The kept tab can outlive it: restored after the tmux server died, it
+        // ran its own `new-session -A` and made the session again, as a plain
+        // shell. A start brings that tab up instead of opening a second one.
+        // Only while a tmux client is attached: a session just made again by
+        // a kill-and-recreate has none, and its old tab may still be closing.
+        const attached = tp && !meta0.stopped
+          && (await tmux.listSessions(tp, cfg0.sessionPrefix).catch(() => [])).some(r => r.name === name && r.attached);
+        if (attached) {
+          const kept = await findVerifiedTabForSession(name);
+          if (kept) {
+            await clearParkedTitle(kept);
+            kept.show();
+            setTimeout(() => { try { kept.show(); } catch { /* disposed */ } }, 0);
+            return kept;
+          }
+        }
       }
     }
   }

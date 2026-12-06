@@ -4,6 +4,12 @@ All notable changes to the Terminal Sessions extension.
 
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [semantic versioning](https://semver.org/).
 
+## [1.0.1] — 2026-12-06
+
+### Fixed
+
+- **Start on a kept tab no longer opens a second tab after tmux restarts.** When the tmux server stopped (a crash, a logout) while a session was stopped with its tab kept, the editor brought the tab back on startup and the tab made the session again as a plain shell. Start then lost track of that tab and opened a new one, so two tabs showed the same session. Start now reuses the kept tab, as long as a tmux client is attached to it, and removes the ⏸ from its name.
+
 ## [1.0.0] — 2026-12-06
 
 First stable release. Same features as 0.45.0, with a new README and product page.
