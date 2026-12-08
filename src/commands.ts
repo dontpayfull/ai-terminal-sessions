@@ -5,7 +5,7 @@ import * as vscode from 'vscode';
 import { COMMAND, getConfig, setSortMode, setFilterMode, SidebarSortMode, SidebarFilterMode, SORT_MODES, NativeNotifMode, MAX_CLEAR_MINUTES, clampClearMinutes } from './config';
 import * as tmux from './tmux';
 import { SessionIndex, enrichSessions } from './session-manager';
-import { openTerminalForSession, findTerminalForSession, findVerifiedTabForSession, metaIconAndColor, sessionNameForTerminal, resolveTmuxNameForTerminalLive, nextSafeTabId, PARKED_PREFIX, setTabRetitler, followedTitleFor } from './profile-provider';
+import { openTerminalForSession, openSessionInEditor, findTerminalForSession, findVerifiedTabForSession, metaIconAndColor, sessionNameForTerminal, resolveTmuxNameForTerminalLive, nextSafeTabId, PARKED_PREFIX, setTabRetitler, followedTitleFor } from './profile-provider';
 import { currentWorkspace, hashPath, sessionName as buildSessionName, parseSessionName } from './workspace-id';
 import { SessionTreeItem, SubagentTreeItem, GroupTreeItem, WorkspaceTreeItem, KilledSessionItem, SessionsFolderItem, BranchClusterItem } from './sidebar/items';
 import { refreshSidebar, collapseAllSessions, revealSessionInSidebar, setSidebarTextFilter, getSidebarTextFilter, includeOtherWorkspacesInFilter } from './sidebar/tree-provider';
@@ -250,6 +250,7 @@ export function registerCommands(
     vscode.commands.registerCommand(COMMAND.openClaudeNoSkillsInFolder, (uri?: vscode.Uri) =>
       cmdNewPersistent(index, uri, ['--disallowedTools', 'Skill'])),
     vscode.commands.registerCommand(COMMAND.attachTo, (item?: SessionTreeItem) => cmdAttachTo(index, item)),
+    vscode.commands.registerCommand(COMMAND.openInEditor, (item?: SessionTreeItem) => cmdOpenInEditor(index, item)),
     registerTabBulk(index, COMMAND.kill, (item?: SessionTreeItem | vscode.Terminal, selection?: vscode.TreeItem[]) => {
       const many = selectionTargets(selection);
       return many ? cmdKillMany(index, claudeTracker, many) : cmdKill(index, claudeTracker, item);
@@ -4472,6 +4473,16 @@ async function cmdAttachTo(index: SessionIndex, item?: SessionTreeItem): Promise
     name = pick.sessionName;
   }
   await openTerminalForSession(name, undefined, index);
+  refreshSidebar();
+}
+
+/** Sidebar → Open in Editor Area: the session's tab next to the files, where
+ *  it can be split and arranged like an editor (#8). */
+async function cmdOpenInEditor(index: SessionIndex, item?: SessionTreeItem): Promise<void> {
+  const name = item?.session.name;
+  if (!name) return;
+  if (!(await requireTmux())) return;
+  await openSessionInEditor(name, index);
   refreshSidebar();
 }
 

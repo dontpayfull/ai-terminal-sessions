@@ -240,6 +240,7 @@ export const COMMAND = {
   openClaudeNoMcpInFolder: 'terminalSessions.openClaudeNoMcpInFolder',
   openClaudeNoSkillsInFolder: 'terminalSessions.openClaudeNoSkillsInFolder',
   attachTo: 'terminalSessions.attachTo',
+  openInEditor: 'terminalSessions.openInEditor',
   kill: 'terminalSessions.kill',
   killDelete: 'terminalSessions.killDelete',
   killAllStale: 'terminalSessions.killAllStale',

@@ -820,14 +820,15 @@ Stopped**), and Stop leaves the tab in place, its name greyed with
   Follow Conversation Title Again, Change Icon..., Change Color...,
   Mute / Unmute Notifications, Alert When Done / Stop Alert When Done,
   Terminal Sessions: Alert When Done Sound...
-- **Open:** Start Session, Fork Conversation (new parallel branch),
-  Unlink from
+- **Open:** Start Session, Open in Editor Area (the tab next to your
+  files), Fork Conversation (new parallel branch), Unlink from
   Branch Set, Resume Other Session... (Claude / Codex / Antigravity),
   Reveal Session Folder in Explorer / in Finder, View Conversation.
 - **Copy:** Copy Last Conversation ID, Copy Last Conversation Path.
 
 Kill and Kill & Delete Data are hidden on a locked session. Mute,
-Alert When Done and Fork are hidden on a stopped one.
+Alert When Done, Open in Editor Area and Fork are hidden on a stopped
+one.
 
 **On a terminal tab**: Add/Remove Favorite, Tag…, the YOLO switch,
 Mute, Alert When Done, Mark as Seen, Fork, View Conversation, the Copy

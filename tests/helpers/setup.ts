@@ -75,6 +75,7 @@ const vscode = {
   EventEmitter, Disposable, ThemeColor, ThemeIcon, MarkdownString, Uri,
   ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
   StatusBarAlignment: { Left: 1, Right: 2 },
+  TerminalLocation: { Panel: 1, Editor: 2 },
   TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
   FileDecoration: class { constructor(readonly badge?: string, readonly tooltip?: string, readonly color?: ThemeColor) {} },
   workspace: {

@@ -543,6 +543,10 @@
         "title": "Terminal Sessions: Attach to Session..."
       },
       {
+        "command": "terminalSessions.openInEditor",
+        "title": "Open in Editor Area"
+      },
+      {
         "command": "terminalSessions.kill",
         "title": "Kill Session",
         "icon": "$(trash)"
@@ -1143,6 +1147,10 @@
     ],
     "menus": {
       "commandPalette": [
+        {
+          "command": "terminalSessions.openInEditor",
+          "when": "false"
+        },
         {
           "command": "terminalSessions.forkConversation",
           "when": "false"
@@ -2050,6 +2058,11 @@
           "command": "terminalSessions.lockedHint",
           "when": "view == terminalSessions.sessions && viewItem =~ /^session\\.stopped(\\.fav)?\\.locked$/",
           "group": "inline@2"
+        },
+        {
+          "command": "terminalSessions.openInEditor",
+          "when": "view == terminalSessions.sessions && viewItem =~ /^session(\\.(?!stopped)|$)/",
+          "group": "open@0.5"
         },
         {
           "command": "terminalSessions.start",

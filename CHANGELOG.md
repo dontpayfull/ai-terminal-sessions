@@ -4,6 +4,12 @@ All notable changes to the Terminal Sessions extension.
 
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Open in Editor Area** on a session's right-click menu in the sidebar ([#8](https://github.com/dontpayfull/ai-terminal-sessions/issues/8)). The session's tab opens next to your files, where you can split it and arrange it like an editor. A session with no open tab gets a new one there; a tab in the panel moves there; a tab already there is brought up. A tree row cannot be dragged into the editor area, so this menu entry stands in for the drag.
+
 ## [1.0.1] — 2026-12-06
 
 ### Fixed

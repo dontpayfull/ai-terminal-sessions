@@ -346,6 +346,7 @@ export async function openTerminalForSession(
   cwd?: string,
   index?: SessionIndex,
   forceNew = false,
+  location?: vscode.TerminalLocation,
 ): Promise<vscode.Terminal | undefined> {
   // A parked session (Stop on a keep-tab session) still has its tab. Every
   // start path clears the stopped flag before it opens the terminal: bring the
@@ -478,10 +479,40 @@ export async function openTerminalForSession(
     cwd: resolvedCwd,
     iconPath: iconFromMeta(meta),
     color: colorFromMeta(meta),
+    ...(location !== undefined ? { location } : {}),
   });
   terminal.show();
   void tmux.exitCopyMode(tmuxPath, name);
   return terminal;
+}
+
+/** Whether the editor area holds a terminal tab with this tab's name. The API
+ *  gives no location for a terminal, and the user can move one either way. */
+function hasEditorTab(term: vscode.Terminal): boolean {
+  return vscode.window.tabGroups.all.some(g => g.tabs.some(t =>
+    t.input instanceof vscode.TabInputTerminal && t.label === term.name));
+}
+
+/** Opens the session in the editor area, next to the files. A new tab is made
+ *  there; an open tab in the panel moves there. VS Code's move command moves
+ *  the panel's active tab, so it runs only once this tab is the active one:
+ *  run on a tab already in the editor, it would move some other terminal. */
+export async function openSessionInEditor(
+  name: string,
+  index?: SessionIndex,
+): Promise<vscode.Terminal | undefined> {
+  const before = new Set(vscode.window.terminals);
+  const term = await openTerminalForSession(name, undefined, index, false, vscode.TerminalLocation.Editor);
+  if (!term || !before.has(term) || hasEditorTab(term)) return term;
+  term.show();
+  for (let i = 0; i < 20 && vscode.window.activeTerminal !== term; i++) {
+    // eslint-disable-next-line no-await-in-loop
+    await new Promise(r => setTimeout(r, 50));
+  }
+  if (vscode.window.activeTerminal === term && !hasEditorTab(term)) {
+    await vscode.commands.executeCommand('workbench.action.terminal.moveToEditor');
+  }
+  return term;
 }
 
 export function metaIconAndColor(meta: SessionLabel | undefined): {
