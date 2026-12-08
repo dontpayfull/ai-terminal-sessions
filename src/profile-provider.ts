@@ -6,6 +6,7 @@ import { currentWorkspace, sessionName, parseSessionName, windowFolderPaths, bel
 import { SessionIndex } from './session-manager';
 import { SessionLabel } from './types';
 import { isNativeWindows } from './default-profile';
+import { runTabWalk } from './tab-order';
 
 function iconFromMeta(meta: SessionLabel | undefined): vscode.ThemeIcon {
   const id = meta?.icon || 'terminal-bash';
@@ -486,33 +487,76 @@ export async function openTerminalForSession(
   return terminal;
 }
 
-/** Whether the editor area holds a terminal tab with this tab's name. The API
- *  gives no location for a terminal, and the user can move one either way. */
-function hasEditorTab(term: vscode.Terminal): boolean {
-  return vscode.window.tabGroups.all.some(g => g.tabs.some(t =>
-    t.input instanceof vscode.TabInputTerminal && t.label === term.name));
+/** Where an open tab sits. The API gives a terminal no location, and the user
+ *  can move one either way: an editor tab carrying the tab's name is the only
+ *  sign. Two tabs sharing a name, one in each place, cannot be told apart. */
+function tabPlace(term: vscode.Terminal): 'editor' | 'panel' | 'unknown' {
+  let inEditor = 0;
+  for (const g of vscode.window.tabGroups.all) {
+    for (const t of g.tabs) {
+      if (t.input instanceof vscode.TabInputTerminal && t.label === term.name) inEditor++;
+    }
+  }
+  if (inEditor === 0) return 'panel';
+  const named = vscode.window.terminals.filter(t => t.name === term.name).length;
+  return inEditor >= named ? 'editor' : 'unknown';
+}
+
+/** The editor area's active tab when it is a terminal: its group and label.
+ *  The API hands out new tab objects as the tab model changes. */
+function activeEditorTerminal(): { column: number; label: string } | undefined {
+  const group = vscode.window.tabGroups.activeTabGroup;
+  const tab = group?.activeTab;
+  return tab?.input instanceof vscode.TabInputTerminal ? { column: group.viewColumn, label: tab.label } : undefined;
 }
 
 /** Opens the session in the editor area, next to the files. A new tab is made
  *  there; an open tab in the panel moves there. VS Code's move command moves
- *  the panel's active tab, so it runs only once this tab is the active one:
- *  run on a tab already in the editor, it would move some other terminal. */
-export async function openSessionInEditor(
+ *  the panel's active tab, so it runs only when this tab is surely in the
+ *  panel and is the active one: run on a tab already in the editor, it would
+ *  move some other terminal. In doubt, the tab is only shown. */
+export function openSessionInEditor(
   name: string,
   index?: SessionIndex,
 ): Promise<vscode.Terminal | undefined> {
-  const before = new Set(vscode.window.terminals);
-  const term = await openTerminalForSession(name, undefined, index, false, vscode.TerminalLocation.Editor);
-  if (!term || !before.has(term) || hasEditorTab(term)) return term;
-  term.show();
-  for (let i = 0; i < 20 && vscode.window.activeTerminal !== term; i++) {
-    // eslint-disable-next-line no-await-in-loop
-    await new Promise(r => setTimeout(r, 50));
-  }
-  if (vscode.window.activeTerminal === term && !hasEditorTab(term)) {
+  // As a tab walk of its own, from the first show to the move: a second
+  // Open in Editor Area, or a walk through the tabs, must not change the
+  // active tab in between.
+  return runTabWalk(async () => {
+    const before = new Set(vscode.window.terminals);
+    // Before the tab is first shown: showing a tab in the editor area makes
+    // it the editor's active tab.
+    const editorBefore = activeEditorTerminal();
+    const term = await openTerminalForSession(name, undefined, index, false, vscode.TerminalLocation.Editor);
+    // No tab, or a new one, made in the editor area.
+    if (!term || !before.has(term)) return term;
+    // Move only a tab proven to be this session's: one matched by its `#<id>`
+    // name alone may be another workspace's session. Bounded: the proof can
+    // wait on a terminal's process id, and the tab walks queue behind this.
+    if (!term.name) return term;
+    const proven = await Promise.race([
+      findVerifiedTabForSession(name),
+      new Promise<undefined>(r => setTimeout(() => r(undefined), 3000)),
+    ]);
+    if (proven !== term) return term;
+    if (term.exitStatus || tabPlace(term) !== 'panel') return term;
+    term.show();
+    for (let i = 0; i < 20 && vscode.window.activeTerminal !== term; i++) {
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise(r => setTimeout(r, 50));
+    }
+    if (vscode.window.activeTerminal !== term) return term;
+    // Let the editor's tab model catch up with the show. A tab in the panel
+    // leaves the editor's active tab as it was; a tab that was in the editor
+    // all along, its label out of step with its name, becomes that tab.
+    await new Promise(r => setTimeout(r, 100));
+    const editorNow = activeEditorTerminal();
+    if (editorNow && (editorNow.column !== editorBefore?.column || editorNow.label !== editorBefore.label)) return term;
+    if (editorNow?.label === term.name) return term;
+    if (vscode.window.activeTerminal !== term || tabPlace(term) !== 'panel') return term;
     await vscode.commands.executeCommand('workbench.action.terminal.moveToEditor');
-  }
-  return term;
+    return term;
+  });
 }
 
 export function metaIconAndColor(meta: SessionLabel | undefined): {
