@@ -4,7 +4,7 @@ All notable changes to the Terminal Sessions extension.
 
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [semantic versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.2] — 2026-12-08
 
 ### Added
 

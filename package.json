@@ -2,7 +2,7 @@
   "name": "terminal-sessions",
   "displayName": "AI Terminal Sessions",
   "description": "Persistent terminals for AI coding agents in VS Code and Cursor. Sessions run in tmux and survive editor restarts; the sidebar shows which agent is working, waiting or done: Claude Code, Codex, Antigravity, Grok, OpenCode.",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "publisher": "visul",
   "license": "MIT",
   "icon": "media/extension-icon.png",
