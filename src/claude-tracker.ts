@@ -1162,6 +1162,7 @@ export class ClaudeTracker {
    */
   private backfillIndexFromLog(): void {
     if (!this.index) return;
+    this.index.dropMislabeledClaudeIds();
     const cfgPrefix = getConfig().sessionPrefix;
     // Build "missing entries" sets up front so we can short-circuit reading
     // most of the log (90k+ lines) when nothing needs backfill.
@@ -1202,8 +1203,13 @@ export class ClaudeTracker {
         try { e = JSON.parse(line); }
         catch { continue; }
         if (!e.tmuxSession || !touched.has(e.tmuxSession)) continue;
+        // agent-events.log carries every agent. Only a Claude event's id may
+        // enter the Claude history: an agy/codex id recorded as 'claude' became
+        // the resume head, and restore then looked for a Claude transcript that
+        // never existed and left an empty shell. Its cwd still counts below.
+        const isClaude = (e.agent ?? 'claude') === 'claude';
         const list = sightings.get(e.tmuxSession) ?? [];
-        list.push({ ts: e.ts, sessionId: e.sessionId || '', cwd: e.cwd || '' });
+        list.push({ ts: e.ts, sessionId: isClaude ? e.sessionId || '' : '', cwd: e.cwd || '' });
         sightings.set(e.tmuxSession, list);
       }
     }

@@ -19,6 +19,7 @@ const LOG = path.join(ROOT, 'agent-events.log');
 function fakeIndex() {
   return {
     recordAgentSession: () => undefined,
+    dropMislabeledClaudeIds: () => 0,
     recordClaudeSession: () => undefined,
     getSessionMeta: () => ({ folderPath: '/tmp' }),
     setSessionFolderPath: () => undefined,

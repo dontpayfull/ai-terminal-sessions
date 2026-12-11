@@ -518,6 +518,42 @@ export class SessionIndex {
   }
 
   /**
+   * Repair entries where the activation backfill recorded another agent's
+   * conversation id as a Claude one. A 'claude' ref whose id the same session
+   * also holds under a different agent is that mislabel (ids are UUIDs, so a
+   * real collision does not happen). It is dropped from `agentSessions` and the
+   * legacy Claude fields, so resume picks the agent that really ran it.
+   * Returns the number of sessions changed.
+   */
+  dropMislabeledClaudeIds(): number {
+    this.reloadIfChanged();
+    let fixed = 0;
+    for (const ws of Object.values(this.data.workspaces)) {
+      for (const s of Object.values(ws.sessions)) {
+        const list = s.agentSessions ?? [];
+        const foreign = new Set(list.filter(e => e.agent !== 'claude').map(e => e.id));
+        if (foreign.size === 0) continue;
+        const bad = (id: string | undefined) => Boolean(id && foreign.has(id));
+        const hasBad = list.some(e => e.agent === 'claude' && bad(e.id))
+          || (s.claudeSessionHistory ?? []).some(bad) || bad(s.lastClaudeSessionId);
+        if (!hasBad) continue;
+        s.agentSessions = list.filter(e => !(e.agent === 'claude' && bad(e.id)));
+        const hist = (s.claudeSessionHistory ?? []).filter(id => !bad(id));
+        if (hist.length > 0) s.claudeSessionHistory = hist;
+        else delete s.claudeSessionHistory;
+        if (bad(s.lastClaudeSessionId)) {
+          const next = hist[0] ?? s.agentSessions.find(e => e.agent === 'claude')?.id;
+          if (next) s.lastClaudeSessionId = next;
+          else delete s.lastClaudeSessionId;
+        }
+        fixed++;
+      }
+    }
+    if (fixed > 0) this.save();
+    return fixed;
+  }
+
+  /**
    * Demote `(agent, sessionId)` out of the resume HEAD of every session in `ws`
    * except `keepName`. Returns true if anything moved.
    *

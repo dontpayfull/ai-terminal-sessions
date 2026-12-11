@@ -21,6 +21,7 @@ const TP = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain', CONV,
 function fakeIndex(unread: string[]) {
   return {
     recordAgentSession: () => undefined,
+    dropMislabeledClaudeIds: () => 0,
     recordClaudeSession: () => undefined,
     getSessionMeta: () => ({ folderPath: '/tmp' }),
     setSessionFolderPath: () => undefined,

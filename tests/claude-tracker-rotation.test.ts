@@ -18,6 +18,7 @@ function fakeIndex() {
   const index = {
     recorded,
     recordAgentSession: (_h: string, _n: string, _a: string, id: string) => { recorded.push(id); },
+    dropMislabeledClaudeIds: () => 0,
     recordClaudeSession: (_h: string, _n: string, id: string) => { recorded.push(id); },
     getSessionMeta: () => ({ folderPath: '/tmp' }),
     setSessionFolderPath: () => undefined,

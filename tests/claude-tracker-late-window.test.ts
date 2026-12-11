@@ -33,6 +33,7 @@ function fakeIndex() {
   const write = (what: string) => () => { indexWrites.push(what); };
   return {
     recordAgentSession: write('recordAgentSession'),
+    dropMislabeledClaudeIds: () => 0,
     recordClaudeSession: write('recordClaudeSession'),
     getSessionMeta: () => ({ folderPath: '/tmp' }),
     setSessionFolderPath: write('setSessionFolderPath'),
