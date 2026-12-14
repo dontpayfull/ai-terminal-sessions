@@ -5,7 +5,7 @@
 #
 # Reads the agent's hook JSON payload from stdin, merges tmux context, and
 # appends one normalized JSON line to ~/.terminal-sessions/agent-events.log.
-# Serves every hook-based agent (claude, codex, agy) — the <agent> arg
+# Serves every hook-based agent (claude, codex, agy, opencode) — the <agent> arg
 # self-identifies the source, and the python normalizer maps each agent's
 # field names onto a common shape.
 
@@ -68,6 +68,12 @@ session_id = pick(data, "session_id", "sessionId", "conversation_id", "conversat
 transcript_path = pick(data, "transcript_path", "transcriptPath")
 cwd = pick(data, "cwd", "current_dir") or os.environ.get("CWD_FALLBACK", "")
 tool_name = pick(data, "tool_name", "toolName")
+# agy puts the tool under toolCall: {id, name, args}.
+tool_call = data.get("toolCall")
+if not isinstance(tool_call, dict):
+    tool_call = {}
+if not tool_name:
+    tool_name = str(tool_call.get("name") or "")
 message = pick(data, "message")
 # Why a Notification fired, when the hook itself knows. Our OpenCode plugin
 # tags every one (permission / question); Claude and agy send none, and the
@@ -87,13 +93,20 @@ agent_type = pick(data, "agent_type", "agentType")
 
 ti = data.get("tool_input")
 if ti is None:
-    ti = data.get("toolInput") or {}
+    ti = data.get("toolInput") or tool_call.get("args") or {}
 tool_input_preview = ""
 if isinstance(ti, dict):
     for k in ("command", "file_path", "pattern", "description", "query", "url"):
         if k in ti and ti[k]:
             tool_input_preview = str(ti[k])[:200]
             break
+    # agy names its arguments its own way (CommandLine, AbsolutePath...): show
+    # the first text one.
+    if not tool_input_preview and tool_call:
+        for v in ti.values():
+            if isinstance(v, str) and v.strip():
+                tool_input_preview = v[:200]
+                break
 elif isinstance(ti, str):
     tool_input_preview = ti[:200]
 
@@ -210,6 +223,14 @@ try:
     hook_pid = int(os.environ.get("HOOK_PID") or 0)
 except ValueError:
     pane_pid = hook_pid = 0
+# Grok Build also runs the hooks in ~/.claude/settings.json, so our Claude
+# hooks fire inside Grok and say "claude". The process walk below catches it
+# when Grok runs as `grok`, not when it runs under another name (its `agent`
+# alias). Grok gives every field twice, camelCase and snake_case; Claude Code
+# sends snake_case only.
+if out["agent"] == "claude" and "hookEventName" in data and "hook_event_name" in data:
+    out["tmuxSession"] = ""
+    out["detached"] = "compat:grok"
 if out["tmuxSession"] and pane_pid > 1 and hook_pid > 1:
     load_pane_procs(os.environ.get("PANE_TTY", ""))
     detached = pane_attribution(pane_pid, hook_pid, out["agent"])
@@ -222,6 +243,10 @@ if kind:
     out["kind"] = str(kind)[:32]
 if start_source and isinstance(start_source, str) and out["event"] == "SessionStart":
     out["source"] = start_source[:16]
+
+# agy Stop says whether the agent is fully idle; false means it goes on.
+if data.get("fullyIdle") is False:
+    out["fullyIdle"] = False
 
 # Only present for teammates/subagents — keep lead-session lines unchanged.
 if agent_id:

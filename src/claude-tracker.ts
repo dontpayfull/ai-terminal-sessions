@@ -207,6 +207,9 @@ interface ClaudeEvent {
    *  from Claude Code and Codex, 'resume' from OpenCode; absent for agents
    *  that do not say. */
   source?: string;
+  /** agy Stop: false when the agent stopped one execution but goes on (the
+   *  forwarder writes it only then). Such a Stop is not a finished turn. */
+  fullyIdle?: boolean;
   /** Present only when the hook fired for an agent-team teammate or a Task-tool
    *  subagent. Claude Code attaches `agent_id`/`agent_type` to those payloads
    *  but NEVER to the main (lead) session's events, so the presence of
@@ -950,7 +953,10 @@ export class ClaudeTracker {
     if (snap.live && snap.state !== 'none') {
       const stale = snap.live.state === 'working'
         && Date.now() - snap.live.at.getTime() > LIVE_WORKING_STALE_MS;
-      snap.state = stale ? 'idle' : snap.live.state;
+      // A tool its PreToolUse hook named is a finer "working": keep it.
+      if (!(snap.state === 'tool' && snap.live.state === 'working' && !stale)) {
+        snap.state = stale ? 'idle' : snap.live.state;
+      }
     }
 
     // When the parent session has been idle for a while, any subagent still
@@ -1511,9 +1517,11 @@ export class ClaudeTracker {
   /**
    * Antigravity reports its run state in every statusLine ping
    * (`agent_state`): `working` or `tool_use` while a turn runs, `idle` at the
-   * prompt, `authenticating` while it starts. agy 1.5 runs no hooks from its
-   * settings.json, so these pings are the only live signal it sends. A
-   * working-to-idle change is a finished turn and is handled like a Stop hook.
+   * prompt, `authenticating` while it starts. Its hooks (from
+   * ~/.gemini/config/hooks.json) add the tool names and a Stop; installs up to
+   * 1.0.2 put them in settings.json, where agy never ran them, so the pings
+   * may be the only signal. A working-to-idle change is a finished turn,
+   * handled like a Stop hook; the Stop case skips a turn already closed here.
    * No value for "needs your approval" has been seen yet; one that names a
    * wait, an approval or a permission is taken as that. Other unknown values
    * leave the state alone.
@@ -1545,7 +1553,9 @@ export class ClaudeTracker {
       return;
     }
     if (next === 'working') {
-      snap.state = 'working';
+      // A working or tool_use ping during a tool call its PreToolUse hook
+      // opened: keep the tool. PostToolUse or Stop closes it.
+      if (snap.state !== 'tool') snap.state = 'working';
       if (was === 'working') return;
       snap.lastPromptAt = at;
       snap.waitingSince = undefined;
@@ -1778,6 +1788,7 @@ export class ClaudeTracker {
     switch (e.event) {
       case 'SessionStart':
         snap.state = 'idle';
+        if (snap.live) snap.live = { state: 'idle', at: new Date(tsMs), agent };
         snap.lastStartAt = new Date(tsMs);
         snap.lastStartSource = e.source;
         if (e.source !== 'compact' && e.source !== 'clear') snap.processStartAt = snap.lastStartAt;
@@ -1855,6 +1866,21 @@ export class ClaudeTracker {
         this.triggerWaitingNotify(e, tsMs, provider);
         break;
       case 'Stop': {
+        // agy: one execution ended but the agent goes on.
+        if (e.fullyIdle === false) break;
+        // agy also reports the finish in its statusLine. Whichever comes
+        // second must not mark the turn finished again: the idle ping is
+        // skipped through `live` below, this Stop through the check here.
+        const alreadyFinished = snap.live?.state === 'idle' && snap.lastStopAt !== undefined
+          && snap.lastStopAt.getTime() >= (snap.lastPromptAt?.getTime() ?? 0);
+        if (snap.live) snap.live = { state: 'idle', at: new Date(tsMs), agent };
+        if (alreadyFinished) {
+          snap.state = 'idle';
+          snap.toolName = undefined;
+          snap.toolInput = undefined;
+          snap.toolSince = undefined;
+          break;
+        }
         snap.state = 'idle';
         snap.lastStopAt = new Date(tsMs);
         snap.toolName = undefined;

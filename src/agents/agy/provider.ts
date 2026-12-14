@@ -4,11 +4,14 @@ import * as os from 'os';
 import * as path from 'path';
 import { AgentProvider, AgentSessionSummary, TranscriptTailState } from '../types';
 import { commandOnPath } from '../detect';
+import { uninstallJsonSettingsHook } from '../hooks';
 import {
-  installJsonSettingsHook,
-  uninstallJsonSettingsHook,
-  isJsonSettingsHookInstalled,
-} from '../hooks';
+  AGY_HOOKS_PATH,
+  installAgyHooksFile,
+  uninstallAgyHooksFile,
+  isAgyHooksFileInstalled,
+  agyHooksFileNeedsUpgrade,
+} from './hooks-file';
 import { reduceAgyTranscriptLine, readAgyTranscriptSummary } from './transcript';
 import { FlagSpec, captureFlags, withFlags } from '../launch-flags';
 import { posixQuote } from '../../shell-escape';
@@ -23,11 +26,12 @@ const AGY_FLAGS: FlagSpec = {
 
 // ───────────────────────── Antigravity (`agy`) provider ─────────────────────────
 //
-// Google Antigravity CLI. Go binary `agy` at ~/.local/bin/agy. It reuses the
-// Claude-Code-compatible settings.json hook schema, so hook install/uninstall
-// is shared via ../hooks. On top of the event hooks we also register a
-// `statusLine` command so the forwarder receives rich live state (agent_state,
-// context_window, conversation_id, model, cwd) on every state change.
+// Google Antigravity CLI. Go binary `agy` at ~/.local/bin/agy. Its event hooks
+// live in ~/.gemini/config/hooks.json (see ./hooks-file). Its settings.json
+// holds the `statusLine` command, which gives the forwarder the live state
+// (agent_state, context_window, conversation_id, model, cwd) on every change.
+// Releases up to 1.0.2 wrote the event hooks into settings.json too, where agy
+// never runs them; an upgrade moves them.
 //
 // CLI home is ~/.gemini/antigravity-cli/ (NOT ~/.antigravity, and NOT the
 // sibling ~/.gemini/settings.json which belongs to a different tool, Gemini CLI).
@@ -89,14 +93,15 @@ function agyTitlesById(): Map<string, AgyTitles> {
   return map;
 }
 
-// Events agy emits with the Claude-compatible hook schema. Stop → turn finished
-// (idle); Notification → agent needs user input (waiting).
+// agy hook events we forward. Stop → turn finished (idle); the tool events
+// name the running tool. agy has no Notification or permission event: a
+// prompt waiting for approval shows only in the statusLine state.
+// PreInvocation / PostInvocation fire per model call and add nothing here.
 const AGY_HOOK_EVENTS = [
   'SessionStart',
   'PreToolUse',
   'PostToolUse',
   'Stop',
-  'Notification',
 ] as const;
 
 // Both the shared forwarder name and the marker we match on for our entries.
@@ -108,6 +113,17 @@ const STATUSLINE_BACKUP_KEY = 'statusLine_pre_terminal_sessions';
 
 function isOurAgyHook(command: string): boolean {
   return command.includes(HOOK_MARKER);
+}
+
+/** Event hooks of ours still in settings.json, where agy ignores them. */
+function hasLegacySettingsHooks(): boolean {
+  const settings = safeReadJson<{ hooks?: Record<string, unknown> }>(SETTINGS_PATH);
+  return Boolean(settings?.hooks && JSON.stringify(settings.hooks).includes(HOOK_MARKER));
+}
+
+function hasOurStatusLine(): boolean {
+  const sl = safeReadJson<{ statusLine?: { command?: unknown } }>(SETTINGS_PATH)?.statusLine;
+  return typeof sl?.command === 'string' && isOurAgyHook(sl.command);
 }
 
 function transcriptPathForConv(convId: string): string {
@@ -143,7 +159,7 @@ function installStatusLine(forwarderPath: string): boolean {
   let settings: Record<string, unknown> = {};
   if (fs.existsSync(SETTINGS_PATH)) {
     const parsed = safeReadJson<Record<string, unknown>>(SETTINGS_PATH);
-    if (!parsed) return false; // unparseable — installJsonSettingsHook already warned
+    if (!parsed) return false; // unparseable: leave the user's file alone
     settings = parsed;
   }
   // Preserve a user-configured statusLine: if one is present and isn't ours,
@@ -206,43 +222,34 @@ export const agyProvider: AgentProvider = {
   },
 
   settingsPath(): string {
-    return SETTINGS_PATH;
+    return AGY_HOOKS_PATH;
   },
 
   async installHook(forwarderPath: string): Promise<boolean> {
-    const ok = await installJsonSettingsHook({
-      settingsPath: SETTINGS_PATH,
-      events: AGY_HOOK_EVENTS,
-      command: (event) => `"${forwarderPath}" agy ${event}`,
-      isOurs: isOurAgyHook,
-    });
+    const ok = installAgyHooksFile(AGY_HOOK_EVENTS, (event) => `"${forwarderPath}" agy ${event}`);
     if (!ok) return false;
-    // Read-modify-write a second time to add the statusLine entry alongside the
-    // hooks that installJsonSettingsHook just wrote.
+    // Drop the copies older releases left in settings.json (agy ignores them),
+    // then register the statusLine there.
+    if (hasLegacySettingsHooks()) await uninstallJsonSettingsHook(SETTINGS_PATH, isOurAgyHook);
     return installStatusLine(forwarderPath);
   },
 
   async uninstallHook(): Promise<boolean> {
     uninstallStatusLine();
-    return uninstallJsonSettingsHook(SETTINGS_PATH, isOurAgyHook);
+    if (hasLegacySettingsHooks()) await uninstallJsonSettingsHook(SETTINGS_PATH, isOurAgyHook);
+    return uninstallAgyHooksFile();
   },
 
   isHookInstalled(): boolean {
-    return isJsonSettingsHookInstalled(SETTINGS_PATH, HOOK_MARKER);
+    // Older releases left their entries only in settings.json: that user opted
+    // in too, and the upgrade moves them.
+    return isAgyHooksFileInstalled(HOOK_MARKER) || hasLegacySettingsHooks() || hasOurStatusLine();
   },
 
   needsHookUpgrade(): boolean {
-    if (!fs.existsSync(SETTINGS_PATH)) return false;
-    let raw: string;
-    try { raw = fs.readFileSync(SETTINGS_PATH, 'utf8'); }
-    catch { return false; }
-    if (!raw.includes(HOOK_MARKER)) return false;
-    // Missing an expected event, or the statusLine registration → upgrade.
-    for (const event of AGY_HOOK_EVENTS) {
-      if (!raw.includes(event)) return true;
-    }
-    if (!raw.includes('statusline')) return true;
-    return false;
+    return agyHooksFileNeedsUpgrade(AGY_HOOK_EVENTS, HOOK_MARKER)
+      || hasLegacySettingsHooks()
+      || !hasOurStatusLine();
   },
 
   isValidSessionId(id: string): boolean {
