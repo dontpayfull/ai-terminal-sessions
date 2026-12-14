@@ -6,3 +6,5 @@ out/
 *.log
 _other_extensions/
 out-test/
+# Planning notes (wayfinder maps, design drafts): local only
+.scratch/
