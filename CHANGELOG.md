@@ -4,6 +4,14 @@ All notable changes to the Terminal Sessions extension.
 
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [semantic versioning](https://semver.org/).
 
+## [1.0.3] — 2026-12-14
+
+### Fixed
+
+- **Antigravity hooks run now.** agy reads its hooks only from `~/.gemini/config/hooks.json`; earlier releases wrote them into `~/.gemini/antigravity-cli/settings.json`, where agy ignores them, so its rows lived on the status line alone. The upgrade moves them into their own `terminal-sessions` group in `hooks.json`, leaves any other hooks there untouched, and removes the dead entries from `settings.json` (the status line stays there). agy rows now name the tool it is running, and a finished turn is reported once, whether the hook or the status line tells first.
+- **Start on an Antigravity tab resumes its conversation again** instead of opening an empty shell. At startup the extension could record an agy conversation as a Claude one; Start then looked for a Claude conversation, found none and left a bare shell. Such entries are repaired when the extension starts.
+- **A Grok tab started under another name is no longer shown as Claude.** Grok also runs the Claude hooks from `~/.claude/settings.json`. When it ran as `grok` those events were already ignored; under another name (its `agent` alias) they made the tab look like a Claude session.
+
 ## [1.0.2] — 2026-12-08
 
 ### Added
